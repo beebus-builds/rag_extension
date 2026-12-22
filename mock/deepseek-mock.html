@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>DeepSeek Chat (mock)</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #292a2d; color: #e8e8e8; font: 15px/1.55 system-ui, Segoe UI, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+    header { padding: 12px 20px; font-weight: 600; border-bottom: 1px solid #3b3c40; color: #9aa4ff; }
+    #messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+    .user-bubble { align-self: flex-end; max-width: 80%; background: #414349; padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; word-break: break-word; }
+    .assistant-turn { max-width: 90%; }
+    .ds-think-content { border-left: 3px solid #5b5e66; padding: 4px 10px; margin-bottom: 10px; color: #9aa0a6; font-style: italic; font-size: 13px; white-space: pre-wrap; }
+    .ds-markdown p { margin: 0 0 10px; }
+    .ds-markdown code { background: #1f2022; padding: 1px 5px; border-radius: 4px; font-family: Consolas, monospace; font-size: 13px; }
+    .md-code-block { background: #1e1f22; border-radius: 8px; overflow: hidden; margin: 10px 0; border: 1px solid #3a3b3f; }
+    .md-code-block-banner-wrap { padding: 6px 12px; background: #2b2c30; color: #aab; font-size: 12px; font-family: Consolas, monospace; }
+    .md-code-block pre { margin: 0; padding: 12px; overflow-x: auto; }
+    .md-code-block pre code { background: none; padding: 0; white-space: pre; display: block; }
+    .actions { display: flex; gap: 8px; margin-top: 6px; }
+    .ds-icon-button { background: #3a3b40; color: #ddd; border: 0; border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+    #composer { display: flex; gap: 8px; align-items: flex-end; padding: 14px 20px; border-top: 1px solid #3b3c40; background: #242528; }
+    #chat-input { flex: 1; height: 86px; resize: none; background: #303136; color: #eee; border: 1px solid #4a4b52; border-radius: 10px; padding: 10px 12px; font: inherit; }
+    #send-btn { background: #4d6bfe; color: white; border-radius: 8px; padding: 8px 16px; cursor: pointer; user-select: none; font-weight: 600; }
+    #send-btn[aria-disabled="true"] { opacity: .4; }
+    #stop-btn { background: #d9534f; color: white; border-radius: 8px; padding: 8px 16px; cursor: pointer; user-select: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header>DeepSeek Chat — local mock (for testing the IDE bridge)</header>
+  <div id="messages"></div>
+  <div id="composer">
+    <textarea id="chat-input" placeholder="Message DeepSeek"></textarea>
+    <div id="send-btn" role="button" aria-label="Send" aria-disabled="false">Send</div>
+    <div id="stop-btn" class="ds-stop-button" role="button" aria-label="Stop" hidden>Stop</div>
+  </div>
+  <script src="/mock-bundle.js"></script>
+</body>
+</html>

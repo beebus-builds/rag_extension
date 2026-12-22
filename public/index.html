@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DeepSeek IDE</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">◆</span> DeepSeek IDE</div>
+    <div class="project-chip" id="project-chip">
+      <span id="project-label">No project open</span>
+      <button id="change-project-btn" class="ghost-btn" hidden>Change</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="browser-area">
+      <span class="status"><span class="dot off" id="status-dot"></span><span id="browser-status">Checking Chrome…</span></span>
+      <button id="open-browser-btn" class="btn">Open DeepSeek in Chrome</button>
+      <button id="new-chat-btn" class="ghost-btn" hidden>New chat</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="explorer">
+      <div class="panel-title">EXPLORER</div>
+      <div class="tree" id="tree"></div>
+      <div class="explorer-empty" id="explorer-empty">No project open.</div>
+    </aside>
+
+    <main class="editor-pane">
+      <div class="tabs" id="tabs"></div>
+      <div class="editor-bar">
+        <span id="editor-path">No file open</span>
+        <span id="dirty-indicator"></span>
+        <span class="flex1"></span>
+        <span class="save-hint">Ctrl+S to save</span>
+      </div>
+      <div class="editor-host" id="editor-host" hidden></div>
+      <div class="editor-empty" id="editor-empty">Select a file from the explorer to view and edit it.</div>
+    </main>
+
+    <section class="chat-pane">
+      <div class="panel-title">DEEPSEEK CHAT <span class="panel-sub">chat.deepseek.com · driven through Chrome</span></div>
+      <div class="chat-log" id="chat-log"></div>
+      <div class="pending" id="pending" hidden></div>
+      <div class="composer">
+        <label class="ctx-toggle"><input type="checkbox" id="include-active" checked /> Include the open file in the message context</label>
+        <textarea id="chat-input" placeholder="Ask DeepSeek to build or change something… (Enter to send, Shift+Enter for a new line)"></textarea>
+        <div class="composer-actions">
+          <span class="composer-hint" id="composer-hint">Idle</span>
+          <button id="send-btn" class="btn primary">Send to DeepSeek</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="welcome" hidden>
+    <div class="modal">
+      <h1>Open a project</h1>
+      <p>Choose a folder on this computer. DeepSeek IDE loads its files, and you can chat with DeepSeek to change them. Your files stay on your machine — the IDE writes changes only after you click <b>Apply</b>.</p>
+      <div class="path-row">
+        <input id="welcome-path" type="text" placeholder="C:\Users\you\projects\my-app" spellcheck="false" autocomplete="off" />
+        <button id="welcome-browse" class="btn" hidden>Browse…</button>
+      </div>
+      <div class="modal-actions">
+        <button id="welcome-open" class="btn primary">Open project</button>
+      </div>
+      <div class="modal-error" id="welcome-error"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="/bundle.js"></script>
+</body>
+</html>

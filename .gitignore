@@ -1,0 +1,6 @@
+node_modules/
+data/
+public/bundle.js
+public/mock-bundle.js
+release/
+*.log

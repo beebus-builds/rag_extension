@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#101216">
+  <meta name="color-scheme" content="dark">
+  <title>DeepSeek IDE</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">◆</div>
+      <div class="brand-text">
+        <div class="title">DeepSeek IDE</div>
+        <div class="sub" id="top-sub">Mobile · <span id="model-chip">deepseek-flash</span></div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" id="btn-new-chat" title="New chat" aria-label="New chat">＋</button>
+      <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings">⚙</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- FILES -->
+    <section class="view" id="view-files">
+      <div class="view-head">
+        <div>
+          <div class="view-title">Project files</div>
+          <div class="view-sub" id="files-sub">App-private workspace on this device</div>
+        </div>
+        <button class="btn small primary" id="btn-new-file">＋ New file</button>
+      </div>
+      <div class="tree" id="tree"></div>
+      <div class="hint-card">
+        <b>Where are my files?</b> They live inside this app's private storage on your phone, so no storage permission is needed.
+        Tap a file to edit it, or ask DeepSeek in <b>Chat</b> to create or change files and review the result in <b>Changes</b>.
+      </div>
+    </section>
+
+    <!-- EDITOR -->
+    <section class="view" id="view-editor">
+      <div class="editor-bar">
+        <div class="editor-path" id="editor-path">No file open</div>
+        <span class="dirty-dot" id="editor-dirty" hidden></span>
+        <button class="btn tiny primary" id="btn-save" disabled>Save</button>
+        <button class="btn tiny ghost" id="btn-close-editor" disabled>Close</button>
+      </div>
+      <div class="editor-wrap">
+        <div id="editor-host" class="editor-host"></div>
+        <div id="editor-empty" class="empty-state">
+          <div class="empty-icon">✎</div>
+          <div class="empty-title">No file open</div>
+          <div class="empty-text">Pick a file in <b>Files</b> to edit it here, or create a new one.</div>
+          <button class="btn primary" id="btn-empty-files">Browse files</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAT -->
+    <section class="view" id="view-chat">
+      <div class="chat-log" id="chat-log"></div>
+      <div class="composer">
+        <div class="composer-opts">
+          <label class="check"><input type="checkbox" id="include-active" checked><span>Include open file</span></label>
+          <span class="hint" id="composer-hint">Idle</span>
+        </div>
+        <div class="composer-row">
+          <textarea id="chat-input" rows="1" placeholder="Ask DeepSeek to build or change something…" enterkeyhint="send"></textarea>
+          <button class="btn primary send" id="send-btn">Send</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHANGES -->
+    <section class="view" id="view-changes">
+      <div class="view-head">
+        <div>
+          <div class="view-title">Proposed changes</div>
+          <div class="view-sub">Review the diff before anything is written</div>
+        </div>
+        <div class="head-actions" id="changes-head-actions" hidden>
+          <button class="btn small primary" id="btn-apply-all">Apply all</button>
+          <button class="btn small ghost" id="btn-discard-all">Discard</button>
+        </div>
+      </div>
+      <div id="pending" class="pending"></div>
+    </section>
+  </main>
+
+  <nav class="tabbar" id="tabbar">
+    <button class="tab" data-tab="files"><span class="tab-ico">🗂</span><span>Files</span></button>
+    <button class="tab" data-tab="editor"><span class="tab-ico">✎</span><span>Editor</span></button>
+    <button class="tab" data-tab="chat"><span class="tab-ico">💬</span><span>Chat</span></button>
+    <button class="tab" data-tab="changes"><span class="tab-ico">⇄</span><span>Changes</span><span class="badge" id="changes-badge" hidden>0</span></button>
+  </nav>
+
+  <!-- SETTINGS MODAL -->
+  <div class="modal" id="settings-modal" hidden>
+    <div class="modal-backdrop" data-close="settings"></div>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="sheet-head">
+        <div>
+          <div class="sheet-title" id="settings-title">Settings</div>
+          <div class="sheet-sub">DeepSeek API · <span id="app-version"></span></div>
+        </div>
+        <button class="icon-btn" data-close="settings" aria-label="Close">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div class="callout">
+          On mobile, DeepSeek IDE talks to the <b>official DeepSeek API</b> with your own API key.
+          It does not drive the chat.deepseek.com website. Get a key at
+          <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a>.
+        </div>
+
+        <label class="field">
+          <span class="field-label">API key</span>
+          <div class="input-row">
+            <input id="set-key" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="sk-…">
+            <button class="btn tiny ghost" id="btn-toggle-key" type="button">Show</button>
+          </div>
+          <span class="field-help">Stored only on this device, in the app's private preferences.</span>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Model</span>
+          <input id="set-model" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" list="model-list" placeholder="deepseek-flash">
+          <datalist id="model-list">
+            <option value="deepseek-flash"></option>
+            <option value="deepseek-v4-pro"></option>
+            <option value="deepseek-chat"></option>
+            <option value="deepseek-reasoner"></option>
+          </datalist>
+          <span class="field-help">Use the model ids listed by “Test connection”.</span>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Base URL</span>
+          <input id="set-base" type="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.deepseek.com">
+          <span class="field-help">Requests go to <span id="set-base-preview">https://api.deepseek.com/chat/completions</span>.</span>
+        </label>
+
+        <label class="switch-row">
+          <div>
+            <div class="field-label">Thinking mode</div>
+            <div class="field-help">Let the model reason before answering. Slower, better for tricky code.</div>
+          </div>
+          <input type="checkbox" id="set-thinking" class="switch">
+        </label>
+
+        <div class="test-row">
+          <button class="btn small ghost" id="btn-test-key" type="button">Test connection</button>
+          <span class="test-result" id="test-result"></span>
+        </div>
+      </div>
+      <div class="sheet-foot">
+        <button class="btn ghost" data-close="settings" type="button">Cancel</button>
+        <button class="btn primary" id="btn-save-settings" type="button">Save settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PROMPT MODAL -->
+  <div class="modal" id="prompt-modal" hidden>
+    <div class="modal-backdrop" data-close="prompt"></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="prompt-title">
+      <div class="dialog-title" id="prompt-title">New file</div>
+      <div class="dialog-text" id="prompt-text"></div>
+      <input id="prompt-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="src/app.js">
+      <div class="dialog-error" id="prompt-error" hidden></div>
+      <div class="dialog-actions">
+        <button class="btn ghost" id="prompt-cancel" type="button">Cancel</button>
+        <button class="btn primary" id="prompt-ok" type="button">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONFIRM MODAL -->
+  <div class="modal" id="confirm-modal" hidden>
+    <div class="modal-backdrop" data-close="confirm"></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <div class="dialog-title" id="confirm-title">Are you sure?</div>
+      <div class="dialog-text" id="confirm-text"></div>
+      <div class="dialog-actions">
+        <button class="btn ghost" id="confirm-cancel" type="button">Cancel</button>
+        <button class="btn danger" id="confirm-ok" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+</div>
+<script src="bundle.js"></script>
+</body>
+</html>

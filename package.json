@@ -1,0 +1,95 @@
+{
+  "name": "deepseek-ide",
+  "productName": "DeepSeek IDE",
+  "version": "0.2.0",
+  "private": true,
+  "author": "DeepSeek IDE",
+  "description": "Desktop IDE that connects your project to DeepSeek Chat (chat.deepseek.com) through real Chrome + Playwright and applies the generated file edits to your project.",
+  "type": "module",
+  "main": "electron/main.js",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "start": "node scripts/build.js && node server.js",
+    "dev": "node scripts/build.js && node server.js",
+    "desktop": "node scripts/build.js && electron .",
+    "desktop:pack": "node scripts/build.js && electron-builder --win --dir",
+    "desktop:dist": "node scripts/build.js && electron-builder --win",
+    "mobile:build": "node scripts/build-mobile.js",
+    "mobile:apk": "node scripts/build-mobile.js && node scripts/build-apk.js",
+    "test": "node --test test/*.test.js",
+    "test:e2e": "node scripts/build.js && node test/e2e-mock.js",
+    "smoke:ui": "node scripts/ui-smoke.js",
+    "smoke:real": "node scripts/smoke-real.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "diff": "^9.0.0",
+    "express": "^5.3.0",
+    "playwright-core": "^1.66.1"
+  },
+  "devDependencies": {
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/theme-one-dark": "^6.1.3",
+    "@codemirror/view": "^6.44.4",
+    "codemirror": "^6.0.2",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2"
+  },
+  "build": {
+    "appId": "com.deepseek.ide",
+    "productName": "DeepSeek IDE",
+    "directories": {
+      "output": "release/desktop",
+      "buildResources": "electron"
+    },
+    "files": [
+      "electron/**/*",
+      "src/**/*",
+      "public/**/*",
+      "mock/**/*",
+      "server.js",
+      "package.json",
+      "!**/*.map"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "win": {
+      "icon": "electron/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "DeepSeek IDE",
+      "uninstallDisplayName": "DeepSeek IDE",
+      "artifactName": "DeepSeek-IDE-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "DeepSeek-IDE-Portable-${version}.${ext}"
+    }
+  }
+}

@@ -1,0 +1,47 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.deepseek.ide.mobile'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.deepseek.ide.mobile"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "0.2.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("../keystore/deepseek-ide.jks")
+            storePassword "deepseekide"
+            keyAlias "deepseekide"
+            keyPassword "deepseekide"
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            outputFileName = "DeepSeek-IDE-Mobile-${variant.versionName}-${variant.name}.apk"
+        }
+    }
+}
