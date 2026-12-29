@@ -3,13 +3,19 @@ import path from 'node:path';
 import { APP_DIR, CHAT_URL } from './config.js';
 import * as project from './project.js';
 import * as ds from './deepseek.js';
+import * as providers from './providers.js';
+import * as llm from './llm.js';
 import {
-  buildIdePrompt, parseEdits, normalizeRelPath,
+  buildIdePrompt, buildIdeMessages, parseEdits, normalizeRelPath,
   ACTIVE_FILE_MAX_CHARS, PROMPT_FILES_TOTAL_CHARS,
 } from './edits.js';
 import { mockReplyFor } from './mock.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** API-mode conversation memory: recent plain-text turns only (context is rebuilt per request). */
+const HISTORY_MAX_MESSAGES = 24;
+const HISTORY_MAX_CHARS = 30000;
 
 /**
  * Builds the IDE's Express app (REST API + chat SSE relay + UI static files).
@@ -23,9 +29,24 @@ export function createApp() {
   app.use('/mock', express.static(path.join(APP_DIR, 'mock')));
 
   const ah = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((err) => {
-    if (!res.headersSent) res.status(400).json({ error: err?.message || String(err) });
+    if (!res.headersSent) res.status(400).json({ error: err?.message || String(err), code: err?.code });
     else try { res.end(); } catch { /* ignore */ }
   });
+
+  let apiHistory = [];
+  let activeChatAbort = null;
+
+  async function finishEdits(send, reply, source, extra) {
+    const parsed = parseEdits(reply);
+    const edits = [];
+    const rejected = [];
+    for (const ed of parsed) {
+      const info = await project.inspectTarget(ed.path);
+      if (info.error) rejected.push({ path: ed.path, reason: info.error });
+      else edits.push({ path: info.path, content: ed.content, oldContent: info.oldContent, exists: info.exists });
+    }
+    send({ type: 'done', reply, source, edits, rejected, ...extra });
+  }
 
   app.get('/api/state', ah(async (req, res) => {
     let browser;
@@ -33,15 +54,18 @@ export function createApp() {
     res.json({
       projectRoot: project.getRoot(),
       browser,
-      chatBusy: ds.isBusy(),
+      chatBusy: ds.isBusy() || llm.isBusy(),
       chatUrl: CHAT_URL,
       mockPage: CHAT_URL.includes('/mock/'),
       desktop: process.env.DEEPSEEK_IDE_DESKTOP === '1',
+      ai: providers.publicState(),
     });
   }));
 
   app.post('/api/project', ah(async (req, res) => {
+    const prev = project.getRoot();
     const root = project.setRoot(req.body?.path);
+    if (root !== prev) apiHistory = [];
     const tree = project.getTree(true);
     res.json({ projectRoot: root, tree });
   }));
@@ -64,6 +88,78 @@ export function createApp() {
     const out = await project.writeRaw(rel, req.body.content);
     res.json({ ok: true, ...out });
   }));
+
+  /* ----------------------------- project search ----------------------------- */
+
+  app.get('/api/search', ah(async (req, res) => {
+    const q = String(req.query.q ?? '');
+    if (!q.trim()) return res.json({ query: q, results: [], total: 0, truncated: false });
+    const caseSensitive = req.query.case === '1' || req.query.case === 'true';
+    const regex = req.query.regex === '1' || req.query.regex === 'true';
+    const max = Math.min(2000, Math.max(1, Number(req.query.max) || 200));
+    const out = await project.searchProject(q, { caseSensitive, regex, maxResults: max });
+    res.json(out);
+  }));
+
+  /* ----------------------------- AI providers ----------------------------- */
+
+  app.get('/api/providers', ah(async (req, res) => {
+    res.json(providers.publicState());
+  }));
+
+  app.post('/api/settings', ah(async (req, res) => {
+    const body = req.body || {};
+    const action = body.action || (body.provider && body.model !== undefined ? 'select' : null);
+    if (action === 'select') {
+      return res.json(providers.setActive({ provider: body.provider || body.providerId, model: body.model }));
+    }
+    if (action === 'set-key') {
+      return res.json(providers.setApiKey(body.provider || body.providerId, body.key));
+    }
+    if (action === 'clear-key') {
+      return res.json(providers.clearApiKey(body.provider || body.providerId));
+    }
+    if (action === 'set-custom') {
+      return res.json(providers.setCustom({ baseUrl: body.baseUrl, model: body.model }));
+    }
+    throw new Error('Unknown settings action');
+  }));
+
+  app.get('/api/providers/models', ah(async (req, res) => {
+    const id = req.query.provider ? String(req.query.provider) : undefined;
+    if (id && !providers.PROVIDER_MAP.has(id)) throw new Error(`Unknown provider: ${id}`);
+    const sel = providers.credentialsFor({ provider: id });
+    if (sel.mode === 'web') return res.json({ provider: sel.providerId, models: [] });
+    const models = await llm.fetchModels(sel);
+    res.json({ provider: sel.providerId, models });
+  }));
+
+  app.post('/api/test-connection', ah(async (req, res) => {
+    const body = req.body || {};
+    const id = body.provider || body.providerId;
+    if (id && !providers.PROVIDER_MAP.has(id)) throw new Error(`Unknown provider: ${id}`);
+    const sel = providers.credentialsFor({
+      provider: id,
+      model: typeof body.model === 'string' && body.model.trim() ? body.model : undefined,
+      apiKey: typeof body.apiKey === 'string' && body.apiKey.trim() ? body.apiKey : undefined,
+      baseUrl: typeof body.baseUrl === 'string' && body.baseUrl.trim() ? body.baseUrl : undefined,
+    });
+    const out = await llm.testConnection(sel);
+    res.json({ provider: sel.providerId, ...out });
+  }));
+
+  app.post('/api/chat/reset', ah(async (req, res) => {
+    apiHistory = [];
+    res.json({ ok: true });
+  }));
+
+  app.post('/api/chat/stop', ah(async (req, res) => {
+    const aborted = !!activeChatAbort;
+    try { activeChatAbort?.abort(); } catch { /* ignore */ }
+    res.json({ ok: true, aborted });
+  }));
+
+  /* ----------------------------- Chrome automation ----------------------------- */
 
   app.post('/api/browser/open', ah(async (req, res) => {
     const st = await ds.openBrowser();
@@ -95,13 +191,27 @@ export function createApp() {
     res.json(out);
   }));
 
+  /* ---------------------------------- chat ---------------------------------- */
+
   app.post('/api/chat', async (req, res) => {
     const { message, activeFile, includeActiveFile = true, extraction } = req.body || {};
     const text = typeof message === 'string' ? message.trim() : '';
     if (!text) return res.status(400).json({ error: 'Message is required' });
     const root = project.getRoot();
     if (!root) return res.status(400).json({ error: 'Open a project folder first' });
-    if (ds.isBusy()) return res.status(409).json({ error: 'DeepSeek is still replying to the previous message' });
+
+    let sel;
+    try {
+      sel = providers.credentialsFor();
+      if (sel.mode !== 'web') llm.validateSelection(sel);
+    } catch (err) {
+      return res.status(400).json({ error: err?.message || String(err), code: err?.code || 'NOT_READY' });
+    }
+    if (sel.mode === 'web') {
+      if (ds.isBusy()) return res.status(409).json({ error: 'DeepSeek is still replying to the previous message' });
+    } else if (llm.isBusy()) {
+      return res.status(409).json({ error: 'A model request is already in progress' });
+    }
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -110,7 +220,15 @@ export function createApp() {
       'X-Accel-Buffering': 'no',
     });
     res.flushHeaders?.();
-    const send = (event) => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`); };
+    const send = (event) => {
+      if (res.writableEnded || res.destroyed) return;
+      try { res.write(`data: ${JSON.stringify(event)}\n\n`); } catch { /* client went away */ }
+    };
+
+    let finished = false;
+    const ac = new AbortController();
+    activeChatAbort = ac;
+    res.on('close', () => { if (!finished) ac.abort(); });
 
     try {
       let active = null;
@@ -122,57 +240,122 @@ export function createApp() {
         }
         active = { path: rel, content };
       }
-      // Give the cloud model the actual file contents, not just the file names.
-      // The open file is already included separately (up to 24k chars), so it is
-      // left out here to avoid sending it twice.
+      // Give the model the actual file contents, not just the file names.
+      // The open file is included separately (up to ACTIVE_FILE_MAX_CHARS), so it
+      // is left out of the project-files block to avoid sending it twice.
       const activeChars = active && typeof active.content === 'string'
         ? Math.min(active.content.length, ACTIVE_FILE_MAX_CHARS)
         : 0;
       const fileContents = await project.collectPromptFiles({
         exclude: active && typeof active.content === 'string' ? [active.path] : [],
-        // Keep the whole code payload (open file + project files) within one total budget.
         totalChars: Math.max(0, PROMPT_FILES_TOTAL_CHARS - activeChars),
       });
-      const prompt = buildIdePrompt({
-        userMessage: text,
-        projectName: path.basename(root),
-        active,
-        tree: project.getTree(),
-        files: fileContents.files,
-      });
-
       const kb = Math.max(1, Math.round(fileContents.totalChars / 1024));
-      send({
-        type: 'status',
-        text: fileContents.files.length
-          ? `Sending ${fileContents.files.length} project files (${kb} KB of code) to DeepSeek…`
-          : 'Sending to DeepSeek…',
-      });
-      let lastDelta = 0;
-      const result = await ds.sendMessage({
-        prompt,
-        extraction: extraction || 'auto',
-        onProgress: ({ text: preview }) => {
-          const now = Date.now();
-          if (now - lastDelta > 350) {
-            lastDelta = now;
-            send({ type: 'delta', text: preview.slice(-20000) });
-          }
-        },
-      });
 
-      const parsed = parseEdits(result.reply);
-      const edits = [];
-      const rejected = [];
-      for (const ed of parsed) {
-        const info = await project.inspectTarget(ed.path);
-        if (info.error) rejected.push({ path: ed.path, reason: info.error });
-        else edits.push({ path: info.path, content: ed.content, oldContent: info.oldContent, exists: info.exists });
+      if (sel.mode === 'web') {
+        const prompt = buildIdePrompt({
+          userMessage: text,
+          projectName: path.basename(root),
+          active,
+          tree: project.getTree(),
+          files: fileContents.files,
+        });
+        send({
+          type: 'status',
+          text: fileContents.files.length
+            ? `Sending ${fileContents.files.length} project files (${kb} KB of code) to DeepSeek…`
+            : 'Sending to DeepSeek…',
+        });
+        let lastDelta = 0;
+        const result = await ds.sendMessage({
+          prompt,
+          extraction: extraction || 'auto',
+          onProgress: ({ text: preview }) => {
+            const now = Date.now();
+            if (now - lastDelta > 350) {
+              lastDelta = now;
+              send({ type: 'delta', text: preview.slice(-20000) });
+            }
+          },
+        });
+        await finishEdits(send, result.reply, result.source, {});
+      } else {
+        const [sysMsg, userMsg] = buildIdeMessages({
+          userMessage: text,
+          projectName: path.basename(root),
+          active,
+          tree: project.getTree(),
+          files: fileContents.files,
+        });
+        const msgs = [sysMsg, ...apiHistory, userMsg];
+        const modelLabel = sel.model ? ` · ${sel.model}` : '';
+        send({
+          type: 'status',
+          text: fileContents.files.length
+            ? `Asking ${sel.name}${modelLabel} with ${fileContents.files.length} project files (${kb} KB of code)…`
+            : `Asking ${sel.name}${modelLabel}…`,
+        });
+
+        let full = '';
+        let reasoning = '';
+        let lastDelta = 0;
+        let lastReasoning = 0;
+        let lastSentText = '';
+        let pendingFlush = null;
+        const flushText = () => {
+          pendingFlush = null;
+          lastDelta = Date.now();
+          if (full === lastSentText) return;
+          lastSentText = full;
+          send({ type: 'delta', text: full.slice(-20000) });
+        };
+        const result = await llm.streamChat(sel, msgs, {
+          signal: ac.signal,
+          onDelta: (chunk) => {
+            full += chunk;
+            if (Date.now() - lastDelta > 70) {
+              if (pendingFlush) { clearTimeout(pendingFlush); pendingFlush = null; }
+              flushText();
+            } else if (!pendingFlush) {
+              pendingFlush = setTimeout(flushText, 70);
+            }
+          },
+          onReasoning: (chunk) => {
+            reasoning += chunk;
+            const now = Date.now();
+            if (now - lastReasoning > 150) {
+              lastReasoning = now;
+              send({ type: 'reasoning', text: reasoning.slice(-20000) });
+            }
+          },
+        });
+        if (pendingFlush) { clearTimeout(pendingFlush); pendingFlush = null; }
+        // Make sure the client receives the final text even when a fast stream
+        // finished inside the 70ms throttle window (no timer fired yet).
+        if (full && full !== lastSentText) {
+          lastSentText = full;
+          send({ type: 'delta', text: full.slice(-20000) });
+        }
+        const reply = result.text || full;
+        const think = result.reasoning || reasoning;
+        apiHistory.push(
+          { role: 'user', content: text.slice(0, HISTORY_MAX_CHARS) },
+          { role: 'assistant', content: reply.slice(0, HISTORY_MAX_CHARS) },
+        );
+        if (apiHistory.length > HISTORY_MAX_MESSAGES) apiHistory = apiHistory.slice(-HISTORY_MAX_MESSAGES);
+        await finishEdits(send, reply, 'api', {
+          provider: sel.providerId,
+          model: sel.model,
+          ...(think ? { reasoning: think.slice(-20000) } : {}),
+        });
       }
-      send({ type: 'done', reply: result.reply, source: result.source, edits, rejected });
     } catch (err) {
-      send({ type: 'error', code: err?.code || 'ERROR', message: err?.message || String(err) });
+      const aborted = ac.signal.aborted || err?.code === 'ABORTED' || err?.name === 'AbortError';
+      if (aborted) send({ type: 'error', code: 'ABORTED', message: 'Response stopped.' });
+      else send({ type: 'error', code: err?.code || 'ERROR', message: err?.message || String(err) });
     } finally {
+      finished = true;
+      if (activeChatAbort === ac) activeChatAbort = null;
       if (!res.writableEnded) res.end();
     }
   });

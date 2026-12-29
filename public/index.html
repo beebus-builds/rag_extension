@@ -7,58 +7,149 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand"><span class="logo">◆</span> DeepSeek IDE</div>
-    <div class="project-chip" id="project-chip">
-      <span id="project-label">No project open</span>
-      <button id="change-project-btn" class="ghost-btn" hidden>Change</button>
-    </div>
-    <div class="spacer"></div>
-    <div class="browser-area">
-      <span class="status"><span class="dot off" id="status-dot"></span><span id="browser-status">Checking Chrome…</span></span>
-      <button id="open-browser-btn" class="btn">Open DeepSeek in Chrome</button>
-      <button id="new-chat-btn" class="ghost-btn" hidden>New chat</button>
-    </div>
-  </header>
+  <div id="app">
 
-  <div class="workspace">
-    <aside class="explorer">
-      <div class="panel-title">EXPLORER</div>
-      <div class="tree" id="tree"></div>
-      <div class="explorer-empty" id="explorer-empty">No project open.</div>
+    <!-- ======================= activity bar ======================= -->
+    <nav id="activitybar" class="activitybar" aria-label="Activity Bar">
+      <button class="ab-item active" id="ab-explorer" data-panel="explorer" title="Explorer (Ctrl+Shift+E)" aria-label="Explorer">
+        <svg viewBox="0 0 16 16"><path d="M3.5 1.5h6L12.5 4v10.5h-9V1.5z"/><path d="M9.5 1.5V4h3"/><path d="M5.5 8h5M5.5 10.5h5"/></svg>
+      </button>
+      <button class="ab-item" id="ab-search" data-panel="search" title="Search across files (Ctrl+Shift+F)" aria-label="Search">
+        <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+      </button>
+      <button class="ab-item" id="ab-settings" data-panel="settings" title="Settings — providers, keys, theme (Ctrl+,)" aria-label="Settings">
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.4"/><path d="M8 1.8v1.6M8 12.6v1.6M14.2 8h-1.6M3.4 8H1.8M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1M12.4 12.4l-1.1-1.1M4.7 4.7L3.6 3.6"/></svg>
+      </button>
+      <div class="ab-spacer"></div>
+      <button class="ab-item active" id="ab-chat" title="Toggle AI chat (Ctrl+L)" aria-label="AI Chat">
+        <svg viewBox="0 0 16 16"><path d="M8 1.6l1.4 3.6L13 6.6l-3.6 1.4L8 11.6 6.6 8 3 6.6l3.6-1.4L8 1.6z"/><path d="M12.6 10.4l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z"/></svg>
+      </button>
+      <button class="ab-item" id="ab-theme" title="Toggle light / dark theme" aria-label="Toggle theme">
+        <svg class="ic-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.2"/><path d="M8 1v1.8M8 13.2V15M1 8h1.8M13.2 8H15M3.2 3.2l1.3 1.3M11.5 11.5l1.3 1.3M12.8 3.2l-1.3 1.3M4.5 11.5l-1.3 1.3"/></svg>
+        <svg class="ic-moon" viewBox="0 0 16 16"><path d="M13.5 9.5A6 6 0 0 1 6.5 2.5a6 6 0 1 0 7 7z"/></svg>
+      </button>
+    </nav>
+
+    <!-- ======================= sidebar ======================= -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-head">
+        <span id="sidebar-title">EXPLORER</span>
+        <div class="sidebar-actions" id="sidebar-actions"></div>
+      </div>
+
+      <section id="panel-explorer" class="sidebar-panel">
+        <div class="tree" id="tree"></div>
+        <div class="explorer-empty" id="explorer-empty">No project open.</div>
+      </section>
+
+      <section id="panel-search" class="sidebar-panel" hidden>
+        <div class="search-form">
+          <div class="search-field">
+            <input id="search-input" type="text" placeholder="Search" spellcheck="false" autocomplete="off" aria-label="Search query" />
+            <div class="search-opts">
+              <button class="search-opt" id="search-case" title="Match Case (Alt+C)">Aa</button>
+              <button class="search-opt" id="search-regex" title="Use Regular Expression (Alt+R)">.*</button>
+            </div>
+          </div>
+        </div>
+        <div id="search-results" class="search-results"></div>
+      </section>
+
+      <section id="panel-settings" class="sidebar-panel" hidden>
+        <div id="settings-host" class="settings-host"></div>
+      </section>
     </aside>
 
-    <main class="editor-pane">
+    <!-- ======================= editor column ======================= -->
+    <main class="editor-col">
       <div class="tabs" id="tabs"></div>
-      <div class="editor-bar">
-        <span id="editor-path">No file open</span>
-        <span id="dirty-indicator"></span>
+      <div class="editor-bar" id="editor-bar">
+        <span id="breadcrumbs" class="breadcrumbs"></span>
         <span class="flex1"></span>
+        <span id="editor-path"></span>
+        <span id="dirty-indicator"></span>
         <span class="save-hint">Ctrl+S to save</span>
       </div>
       <div class="editor-host" id="editor-host" hidden></div>
-      <div class="editor-empty" id="editor-empty">Select a file from the explorer to view and edit it.</div>
+      <div class="editor-empty" id="editor-empty">
+        <div class="empty-card">
+          <svg viewBox="0 0 16 16" class="empty-ic"><path d="M3.5 1.5h6L12.5 4v10.5h-9V1.5z"/><path d="M9.5 1.5V4h3"/><path d="M5.5 8h5M5.5 10.5h5"/></svg>
+          <p>Select a file from the explorer, or press <kbd>Ctrl</kbd>+<kbd>P</kbd> to quick-open one.</p>
+          <p class="empty-sub">Ask the AI panel to build or change something — every file change waits for your <b>Apply</b>.</p>
+        </div>
+      </div>
     </main>
 
-    <section class="chat-pane">
-      <div class="panel-title">DEEPSEEK CHAT <span class="panel-sub">chat.deepseek.com · driven through Chrome</span></div>
+    <!-- ======================= AI chat panel ======================= -->
+    <section class="chat-pane" id="chat-pane">
+      <div class="chat-head">
+        <button id="model-btn" class="model-btn" title="Choose AI provider and model">
+          <span class="model-dot" id="model-dot"></span>
+          <span id="model-label">DeepSeek Web</span>
+          <svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>
+        </button>
+        <span class="flex1"></span>
+        <button id="new-chat-btn" class="icon-btn" title="New chat" hidden>
+          <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>
+        </button>
+        <button id="collapse-chat-btn" class="icon-btn" title="Hide chat panel (Ctrl+L)">
+          <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M10.5 2.5v11"/></svg>
+        </button>
+      </div>
+
+      <div id="model-menu" class="model-menu" hidden></div>
+
       <div class="chat-log" id="chat-log"></div>
       <div class="pending" id="pending" hidden></div>
+
       <div class="composer">
         <label class="ctx-toggle"><input type="checkbox" id="include-active" checked /> Include the open file in the message context</label>
-        <textarea id="chat-input" placeholder="Ask DeepSeek to build or change something… (Enter to send, Shift+Enter for a new line)"></textarea>
+        <textarea id="chat-input" rows="1" placeholder="Ask the AI to build or change something… (Enter to send, Shift+Enter for a new line)" aria-label="Chat message"></textarea>
         <div class="composer-actions">
           <span class="composer-hint" id="composer-hint">Idle</span>
-          <button id="send-btn" class="btn primary">Send to DeepSeek</button>
+          <button id="stop-btn" class="btn small danger" hidden title="Stop the current response">
+            <svg viewBox="0 0 16 16" class="btn-ic"><rect x="4.5" y="4.5" width="7" height="7" rx="1"/></svg>Stop
+          </button>
+          <button id="send-btn" class="btn primary" title="Send (Enter)">
+            <svg viewBox="0 0 16 16" class="btn-ic"><path d="M1.5 8h10M8 3.5L12.5 8 8 12.5M12.5 8h2"/></svg>Send
+          </button>
         </div>
       </div>
     </section>
   </div>
 
+  <!-- ======================= status bar ======================= -->
+  <footer id="statusbar" class="statusbar">
+    <button class="sb-item" id="sb-project" title="Open a different project folder">
+      <span class="sb-logo">◆</span> <span id="sb-project-name">No project open</span>
+    </button>
+    <button class="sb-item" id="sb-provider" title="AI provider and model — click to manage">
+      <span class="model-dot" id="sb-model-dot"></span> <span id="sb-provider-label">DeepSeek Web</span>
+    </button>
+    <span class="flex1"></span>
+    <span class="sb-item" id="sb-conn" title="DeepSeek Chrome connection">
+      <span class="dot off" id="status-dot"></span><span id="browser-status">Checking Chrome…</span>
+    </span>
+    <button class="sb-item sb-btn" id="open-browser-btn" title="Open or recheck the DeepSeek Chrome window">Open Chrome</button>
+    <span class="sb-item" id="sb-pos" title="Cursor position">Ln 1, Col 1</span>
+    <span class="sb-item" id="sb-lang"></span>
+    <span class="sb-item" id="sb-save" title="Editor save state"></span>
+  </footer>
+
+  <!-- ======================= command palette / quick open ======================= -->
+  <div class="overlay" id="palette" hidden>
+    <div class="palette-box">
+      <input id="palette-input" type="text" placeholder="Type a command… or a file name to open" spellcheck="false" autocomplete="off" aria-label="Command palette" />
+      <div id="palette-list" class="palette-list"></div>
+    </div>
+  </div>
+
+  <!-- ======================= welcome modal ======================= -->
   <div class="modal-backdrop" id="welcome" hidden>
     <div class="modal">
+      <div class="modal-logo">◆</div>
       <h1>Open a project</h1>
-      <p>Choose a folder on this computer. DeepSeek IDE loads its files, and you can chat with DeepSeek to change them. Your files stay on your machine — the IDE writes changes only after you click <b>Apply</b>.</p>
+      <p>Choose a folder on this computer. The IDE loads its files and you can chat with DeepSeek, GPT, Claude, Gemini, Qwen and more to change them. Your files stay on your machine — changes are written only after you click <b>Apply</b>.</p>
       <div class="path-row">
         <input id="welcome-path" type="text" placeholder="C:\Users\you\projects\my-app" spellcheck="false" autocomplete="off" />
         <button id="welcome-browse" class="btn" hidden>Browse…</button>

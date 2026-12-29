@@ -33,13 +33,22 @@
 - **A clear context budget** keeps requests inside DeepSeek's window: up to 120 files and about 300,000 characters of code per message (including the open file).
 - **Mobile history stays lean.** Older chat turns keep only what you typed, so the latest message can carry the current code without resending stale copies.
 
+### ✨ Desktop update — VS Code-style UI + any AI provider
+
+- **New workbench UI:** activity bar, explorer, project search, editor tabs (CodeMirror 6), command palette (**Ctrl+K**), quick open (**Ctrl+P**), project search (**Ctrl+Shift+F**), status bar, and light/dark themes.
+- **Pick the model in the chat header.** Alongside **DeepSeek Web** (your signed-in Chrome, no API key), the desktop app can talk directly to API providers:
+  **OpenAI (GPT)**, **Anthropic (Claude)**, **Google Gemini**, **DeepSeek API**, **Qwen (DashScope)**, **Meta AI**, **NVIDIA NIM**, **Groq**, **Mistral**, **OpenRouter**, **Together**, or any **custom OpenAI-compatible** server (Ollama, LM Studio, vLLM, …).
+- **Settings panel:** paste an API key, choose a model, **Refresh models** and **Test connection** before sending. API keys are stored only on your machine in the app's `data/settings.json` (`%APPDATA%\DeepSeek IDE\data\settings.json` on Windows), are never sent anywhere except the provider you configured, and are never returned to the browser UI.
+- **Streaming replies with reasoning and Stop:** API providers stream tokens live, show reasoning/thinking text when the model returns it, keep recent conversation history, and can be stopped mid-reply.
+- **More reliable DeepSeek Web input:** large project prompts are inserted into the chat composer directly (React-safe) instead of relying on slow simulated typing, and a stalled composer now reports a clear error instead of hanging for 30 seconds.
+
 ---
 
 ## 🧭 Pick your app
 
 | | 🖥️ Desktop | 📱 Mobile |
 | :--- | :--- | :--- |
-| **Connects to DeepSeek via** | `chat.deepseek.com` in your own signed-in Chrome — **no API key** | Official DeepSeek API — **your own API key** |
+| **Connects to AI via** | `chat.deepseek.com` in your own signed-in Chrome (**no API key**) or any API provider you configure (OpenAI, Claude, Gemini, DeepSeek API, Qwen, Groq, Mistral, NVIDIA, OpenRouter, custom OpenAI-compatible) | Official DeepSeek API — **your own API key** |
 | **Cost** | Whatever your DeepSeek web account already includes | Pay-as-you-go per DeepSeek API pricing |
 | **Runs on** | Windows 10 / 11 PC | Android 8.0+ phone or tablet |
 | **Your files** | Any folder on your PC, chosen with a native folder picker | A private workspace on the phone |
@@ -57,11 +66,11 @@
 1. **Run** `DeepSeek-IDE-Setup-0.2.1.exe` (or `DeepSeek-IDE-Portable-0.2.1.exe`).
    *Not code-signed → if Windows SmartScreen appears, choose **More info → Run anyway**.*
 2. **Pick your project folder** on the welcome screen with **Browse…** (or type its path).
-3. Click **Open DeepSeek in Chrome**. A real Chrome window opens on `chat.deepseek.com` using a dedicated profile — your everyday browser and its cookies are left untouched.
-4. **Sign in once** in that Chrome window. The login is remembered there. Back in the IDE, click **Recheck sign-in** — the dot turns green.
-5. Open a file in the explorer to pin it as the **open file**. The rest of your project's text files are sent automatically. Type your request in the chat box and press **Enter**.
-6. DeepSeek answers in the Chrome window. When the reply completes, the IDE extracts the proposed file edits and lists them under **Proposed changes** with a diff.
-7. Click **Apply** on one file or **Apply all**. Open tabs refresh automatically, and the previous versions are backed up.
+3. **Choose your model** in the chat header. For **DeepSeek Web** (default, free with your web account): click **Open Chrome** in the status bar, sign in once on `chat.deepseek.com` — the dedicated profile remembers you and your everyday browser is untouched. For an API provider: open **Settings** (gear icon), select the provider, paste your API key, pick/refresh a model, **Test connection**, then select it in the header.
+4. Open a file in the explorer to pin it as the **open file**. The rest of your project's text files are sent automatically. Type your request in the chat input and press **Enter** (Shift+Enter for a new line).
+5. The reply streams into the chat panel (with reasoning shown when available). Proposed file edits appear under **Proposed changes** with a diff.
+6. Click **Apply** on one file or **Apply all**. Open tabs refresh automatically, and previous versions are backed up.
+7. **Keyboard shortcuts:** **Ctrl+K** command palette, **Ctrl+P** quick open, **Ctrl+Shift+F** project search, **Ctrl+S** save, **Ctrl+B** toggle sidebar/chat. Use the command palette or status bar to switch light/dark theme.
 
 ### Good to know
 
@@ -118,13 +127,31 @@ flowchart LR
     FILES -.->|"backup before write"| BAK["Backups"]
 ```
 
-The IDE rebuilds each request as your prompt plus the full contents of the project's text files, the open file and the edit-format instructions, then types it into the normal chat page like a person would. DeepSeek's reply is recovered as raw markdown using three independent methods:
+The IDE rebuilds each request as your prompt plus the full contents of the project's text files, the open file and the edit-format instructions, then inserts it into the normal chat page (using the native React-safe value setter so very large prompts land instantly) and presses Enter. DeepSeek's reply is recovered as raw markdown using three independent methods:
 
 | Priority | Method | When it's used |
 | :---: | :--- | :--- |
 | 1 | **Stream capture** — listens to the response powering the page and reassembles the reply text | Default on `chat.deepseek.com` |
 | 2 | **Copy button / clipboard** | If the stream isn't available |
 | 3 | **Rendered page rebuild** — walks the displayed answer and turns code blocks back into fenced blocks | Last resort |
+
+### Desktop — API providers (optional)
+
+The same prompt context and edit protocol are sent straight to your chosen provider instead of the browser:
+
+```mermaid
+flowchart LR
+    U["You"] -->|"prompt"| IDE["DeepSeek IDE"]
+    IDE -->|"system: project files + edit protocol<br/>user: your message"| API["OpenAI / Anthropic / Gemini /<br/>DeepSeek / Qwen / Groq / custom"]
+    API -->|"SSE stream + reasoning"| IDE
+    IDE --> DIFF["Diff preview"]
+    DIFF -->|"you click Apply"| FILES["Your project folder"]
+    FILES -.->|"backup before write"| BAK["Backups"]
+```
+
+- OpenAI-compatible providers use `POST <baseUrl>/chat/completions` with `stream: true`; Anthropic uses `POST <baseUrl>/messages` with the Messages streaming format. Non-streaming JSON replies are also accepted.
+- Recent user/assistant turns are kept in memory for follow-up questions while the system message is rebuilt from the current files on every turn. **New chat** clears that history.
+- Model lists come from `GET <baseUrl>/models`; if a server doesn't implement it, **Test connection** falls back to a tiny one-word chat request.
 
 ### Mobile — official API, streaming
 
@@ -168,8 +195,8 @@ If DeepSeek doesn't follow the format, you'll see **"No file changes were found 
 | :--- | :--- | :--- |
 | Project files | The folder you chose | `/data/data/com.deepseek.ide.mobile/files/workspace` |
 | Backups | `%APPDATA%\DeepSeek IDE\backups\<project-hash>\<timestamp>\` | `.../files/backups/<timestamp>/` (last 20 kept) |
-| Settings / login | Dedicated Chrome profile at `%LOCALAPPDATA%\deepseek-ide\chrome-profile` | App-private preferences (API key, model, Base URL, thinking) |
-| Chat history | Held in the IDE window | Stored on the device |
+| Settings / login | Dedicated Chrome profile at `%LOCALAPPDATA%\deepseek-ide\chrome-profile`; provider selection + API keys in `%APPDATA%\DeepSeek IDE\data\settings.json` | App-private preferences (API key, model, Base URL, thinking) |
+| Chat history | DeepSeek Web history in the Chrome tab; API-mode history held in the IDE window (last 24 turns, reset with **New chat**) | Stored on the device |
 
 ---
 
@@ -178,8 +205,11 @@ If DeepSeek doesn't follow the format, you'll see **"No file changes were found 
 | Symptom | Fix |
 | :--- | :--- |
 | Windows shows "Windows protected your PC" | Click **More info → Run anyway** (the desktop apps are not code-signed) |
-| Desktop sign-in dot stays red | Click **Open DeepSeek in Chrome**, finish signing in, then **Recheck sign-in** |
-| Desktop chat window was closed | Click **Open DeepSeek in Chrome** again — your login is still there |
+| Desktop sign-in dot stays red | Click **Open Chrome** in the status bar, finish signing in on `chat.deepseek.com`, then retry |
+| Desktop chat window was closed | Click **Open Chrome** again — your login is still there |
+| API provider says "Add your … API key" / 401 | Open **Settings**, select the provider, paste a valid key and click **Test connection** |
+| API provider returns 404 or empty model list | Click **Refresh models** and pick one from the list, or check the model name / base URL (for custom servers include `/v1` if the server expects it) |
+| DeepSeek Web composer is busy | Wait for the current reply in the Chrome window to finish (or close any dialog), then send again |
 | "No file changes were found in this reply" | The reply had no `edit path=` blocks; ask DeepSeek to rewrite the files using the format |
 | Mobile can't install the APK | Allow **Install unknown apps** for the file manager/browser you're opening it with |
 | Mobile says invalid API key | Re-enter the key in **⚙** and tap **Test connection** |

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseEdits, normalizeRelPath, buildIdePrompt, filesForPrompt } from '../src/edits.js';
+import { parseEdits, normalizeRelPath, buildIdePrompt, buildIdeMessages, filesForPrompt } from '../src/edits.js';
 import { parseDeepSeekSse } from '../src/deepseek-sse.js';
 
 test('parseEdits: raw markdown edit blocks', () => {
@@ -117,6 +117,55 @@ test('buildIdePrompt includes context and protocol', () => {
   assert.match(prompt, /Open in editor: src\/index\.js/);
   assert.match(prompt, /```edit path=src\/hello\.js/);
   assert.match(prompt, /COMPLETE final content/);
+});
+
+test('buildIdePrompt includes full project file contents (0.2.1 behavior)', () => {
+  const prompt = buildIdePrompt({
+    userMessage: 'Explain this',
+    projectName: 'demo',
+    active: { path: 'src/index.js', content: 'console.log(1);\n' },
+    tree: [
+      { name: 'src', path: 'src', type: 'dir', children: [{ name: 'index.js', path: 'src/index.js', type: 'file' }] },
+      { name: 'lib.js', path: 'lib.js', type: 'file' },
+    ],
+    files: [
+      { path: 'lib.js', content: 'export const answer = 42;\n', truncated: false },
+      { path: 'big.txt', content: 'abc`def', truncated: true },
+    ],
+  });
+  assert.match(prompt, /^Explain this/);
+  assert.match(prompt, /Project files \(full contents of 2 text files — this is the current code\):/);
+  assert.match(prompt, /### lib\.js\n```javascript\nexport const answer = 42;\n```/);
+  assert.match(prompt, /### big\.txt \(truncated — file is too large to include in full\)\n```\nabc`def\n```/);
+  assert.match(prompt, /Open in editor: src\/index\.js/);
+  assert.match(prompt, /\[DeepSeek IDE instructions\]/);
+  // includeContext = false keeps the active file but drops project metadata
+  const noCtx = buildIdePrompt({ userMessage: 'hi', projectName: 'demo', tree: [], files: [{ path: 'a.js', content: 'x', truncated: false }], includeContext: false });
+  assert.doesNotMatch(noCtx, /Project: demo/);
+  assert.doesNotMatch(noCtx, /full contents of/);
+});
+
+test('buildIdeMessages: system carries context + instructions, user carries the message', () => {
+  const msgs = buildIdeMessages({
+    userMessage: '  Add a button ',
+    projectName: 'demo',
+    active: { path: 'src/index.js', content: 'console.log(1);\n' },
+    tree: [{ name: 'src', path: 'src', type: 'dir', children: [{ name: 'index.js', path: 'src/index.js', type: 'file' }] }],
+    files: [{ path: 'lib.js', content: 'export const answer = 42;\n', truncated: false }],
+  });
+  assert.equal(msgs.length, 2);
+  assert.equal(msgs[0].role, 'system');
+  assert.equal(msgs[1].role, 'user');
+  assert.equal(msgs[1].content, 'Add a button');
+  assert.match(msgs[0].content, /\[DeepSeek IDE instructions\]/);
+  assert.match(msgs[0].content, /COMPLETE final content/);
+  assert.match(msgs[0].content, /Project: demo/);
+  assert.match(msgs[0].content, /Open in editor: src\/index\.js/);
+  assert.match(msgs[0].content, /### lib\.js/);
+  assert.ok(msgs[0].content.includes('export const answer = 42;'));
+  assert.ok(msgs[0].content.indexOf('[DeepSeek IDE instructions]') < msgs[0].content.indexOf('[DeepSeek IDE context]'));
+  // The user message itself only appears in the user turn.
+  assert.ok(!msgs[0].content.includes('Add a button'));
 });
 
 test('filesForPrompt truncates long lists', () => {

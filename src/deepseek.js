@@ -415,6 +415,106 @@ async function extractViaDom(pg) {
   }, ANSWER_SELECTOR).catch(() => '');
 }
 
+/** Current text in the composer (textarea value or contenteditable text). */
+async function composerText(loc) {
+  return await loc.evaluate((el) => {
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') return el.value ?? '';
+    return el.innerText ?? el.textContent ?? '';
+  }).catch(() => null);
+}
+
+/** Wait until the composer stops being readonly/disabled (e.g. while the app hydrates). */
+async function waitComposerEditable(loc, timeoutMs = 15000) {
+  const start = Date.now();
+  for (;;) {
+    const st = await loc.evaluate((el) => ({
+      readOnly: !!el.readOnly,
+      disabled: !!el.disabled,
+      visible: !!(el.offsetWidth || el.offsetHeight),
+      connected: !!el.isConnected,
+    })).catch(() => null);
+    if (!st || !st.visible || st.connected === false) return st;
+    if (!st.readOnly && !st.disabled) return st;
+    if (Date.now() - start >= timeoutMs) return st;
+    await sleep(200);
+  }
+}
+
+/** Set the textarea value through the native setter so React sees the change. */
+async function setViaNativeSetter(loc, prompt) {
+  return await loc.evaluate((el, text) => {
+    try { el.focus(); } catch { /* ignore */ }
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (!desc || typeof desc.set !== 'function') return false;
+      desc.set.call(el, text);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return el.value === text;
+    }
+    // contenteditable fallback: select everything then insert as a single edit.
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.execCommand('insertText', false, text);
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      return (el.innerText || el.textContent || '').length > 0;
+    } catch { return false; }
+  }, prompt).catch(() => false);
+}
+
+/**
+ * Put `prompt` into the composer.
+ *
+ * Playwright's locator.fill() goes through actionability checks ("waiting for
+ * element to be visible, enabled and editable") and can time out for 30s+ on
+ * DeepSeek's composer — especially with a huge project prompt or while the app
+ * is hydrating / a previous reply is still streaming. Setting the value through
+ * the native React-safe setter + input event is instant for any prompt size and
+ * works even when the element is briefly covered, so try that first; fall back
+ * to fill() with a short timeout, then to keyboard input.
+ */
+async function typeIntoComposer(pg, input, prompt) {
+  const { loc } = input;
+  await loc.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+  const state = await waitComposerEditable(loc, 15000);
+  if (state && (state.readOnly || state.disabled)) {
+    throw appError('FILL_FAILED',
+      `Could not type the message into the DeepSeek composer (readOnly=${state.readOnly}, disabled=${state.disabled}, visible=${state.visible}). ` +
+      'A dialog may be open, or a previous reply may still be streaming — wait for it to finish or close the dialog, then retry.');
+  }
+
+  // Primary: instant React-safe value set (handles 300 KB prompts in milliseconds).
+  if (await setViaNativeSetter(loc, prompt)) {
+    if ((await composerText(loc)) === prompt) return;
+  }
+
+  // Fallback 1: Playwright fill with a short timeout (never 30s+).
+  try {
+    await loc.fill(prompt, { timeout: 8000 });
+    if ((await composerText(loc)) === prompt) return;
+  } catch { /* fall through */ }
+
+  // Fallback 2: focus and insert via keyboard (no actionability gate).
+  if (prompt.length <= 120000) {
+    await loc.click({ force: true }).catch(() => {});
+    await pg.keyboard.press('Control+A').catch(() => {});
+    await pg.keyboard.insertText(prompt).catch(() => {});
+    if ((await composerText(loc)) === prompt) return;
+  }
+
+  // Let the caller know why (readonly while streaming, disabled during hydration, or a modal covering the composer).
+  const now = await waitComposerEditable(loc, 1000);
+  throw appError('FILL_FAILED',
+    'Could not type the message into the DeepSeek composer' +
+    (now ? ` (readOnly=${now.readOnly}, disabled=${now.disabled}, visible=${now.visible})` : '') +
+    '. A dialog may be open, or a previous reply may still be streaming — wait for it to finish or close the dialog, then retry.');
+}
+
 /**
  * Send one message in the DeepSeek Chat tab and wait for the full reply.
  * @param {{prompt: string, onProgress?: (p: {text: string}) => void, extraction?: 'auto'|'sse'|'clipboard'|'dom'}} opts
@@ -436,13 +536,8 @@ export async function sendMessage({ prompt, onProgress, extraction = 'auto' }) {
     const input = await findInput(page);
     if (!input) throw appError('NO_INPUT', 'Could not find the message box on the DeepSeek page. Make sure the tab shows a chat.');
 
-    await input.loc.click();
-    if (input.kind === 'textarea') {
-      await input.loc.fill(prompt);
-    } else {
-      await page.keyboard.press('Control+A').catch(() => {});
-      await page.keyboard.insertText(prompt);
-    }
+    await input.loc.click({ timeout: 5000 }).catch(() => {});
+    await typeIntoComposer(page, input, prompt);
 
     const before = await snapshotAnswer(page);
     const beforeCount = before ? before.count : 0;
@@ -455,14 +550,8 @@ export async function sendMessage({ prompt, onProgress, extraction = 'auto' }) {
     // If Enter did not send (still holding the text), try the send button.
     let stillThere = false;
     try {
-      if (input.kind === 'textarea') {
-        stillThere = (await input.loc.inputValue().catch(() => '')).trim() === prompt.trim();
-      } else {
-        stillThere = await page.evaluate(() => {
-          const el = document.querySelector('[contenteditable="true"]');
-          return el ? el.innerText.trim().length > 0 : false;
-        });
-      }
+      const left = await composerText(input.loc);
+      if (left !== null) stillThere = left.trim() === prompt.trim() && prompt.trim().length > 0;
     } catch { /* ignore */ }
     if (stillThere) await clickSend(page);
 

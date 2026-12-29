@@ -263,3 +263,64 @@ export async function applyEdits(edits) {
   cachedTree = null;
   return { applied, backupsDir: applied.some((a) => !a.created) ? backupDir : null };
 }
+
+function lineSnippet(line, col, len) {
+  const MAX = 220;
+  if (line.length <= MAX) return { text: line, col };
+  let start = Math.max(0, col - 60);
+  const end = Math.min(line.length, start + MAX);
+  if (end === line.length) start = Math.max(0, end - MAX);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < line.length ? '…' : '';
+  return { text: prefix + line.slice(start, end) + suffix, col: (col - start) + prefix.length };
+}
+
+/**
+ * Search text files in the open project.
+ * @param {string} query
+ * @param {{caseSensitive?: boolean, regex?: boolean, maxResults?: number}} [opts]
+ * @returns {Promise<{query: string, results: {path: string, matches: {line: number, col: number, length: number, text: string}[]}[], total: number, truncated: boolean}>}
+ */
+export async function searchProject(query, { caseSensitive = false, regex = false, maxResults = 200 } = {}) {
+  const q = String(query ?? '');
+  if (!projectRoot || !q) return { query: q, results: [], total: 0, truncated: false };
+  let re;
+  try {
+    const source = regex ? q : q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    re = new RegExp(source, caseSensitive ? 'g' : 'gi');
+  } catch (e) {
+    throw new Error(`Invalid regular expression: ${e.message}`);
+  }
+  const cap = Math.max(1, Math.min(2000, Number(maxResults) || 200));
+  const paths = flattenFiles(getTree()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  const results = [];
+  let total = 0;
+  let truncated = false;
+  outer: for (const p of paths) {
+    if (total >= cap) { truncated = true; break; }
+    let text;
+    try {
+      const st = await fsp.stat(resolveSafe(p).abs);
+      if (st.size > MAX_FILE_BYTES) continue;
+      text = (await readFile(p)).content;
+    } catch { continue; }
+    if (!text) continue;
+    const lines = text.split(/\r?\n/);
+    const matches = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(line))) {
+        if (m[0] === '') { re.lastIndex++; if (re.lastIndex > line.length) break; continue; }
+        if (total >= cap) { truncated = true; break outer; }
+        total++;
+        const snip = lineSnippet(line, m.index, m[0].length);
+        matches.push({ line: i + 1, col: snip.col, length: m[0].length, text: snip.text });
+        if (m[0].length === 0) re.lastIndex++;
+      }
+    }
+    if (matches.length) results.push({ path: p, matches });
+  }
+  return { query: q, results, total, truncated };
+}

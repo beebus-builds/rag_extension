@@ -176,7 +176,7 @@ function codeFence(content) {
  * text of project files so the cloud model can read the actual code, not just
  * the file names.
  */
-export function buildIdePrompt({ userMessage, projectName, active, tree, files, includeContext = true }) {
+function buildContextLines({ userMessage, projectName, active, tree, files, includeContext = true }) {
   const parts = [String(userMessage || '').trim()];
   const ctx = [];
   if (includeContext && projectName) ctx.push(`Project: ${projectName}`);
@@ -209,26 +209,48 @@ export function buildIdePrompt({ userMessage, projectName, active, tree, files, 
     );
   }
   if (ctx.length) parts.push('', '---', '[DeepSeek IDE context]', ctx.join('\n\n'));
-  parts.push(
-    '',
-    '[DeepSeek IDE instructions]',
-    'You are pair-programming on my local project. I will automatically write the file blocks below into my project after reviewing them. After this message I will stop seeing this instruction block, but keep following it for the rest of our conversation.',
-    '',
-    'The [DeepSeek IDE context] block above contains the project file list and the actual contents of the project files (binary files and very large files may be skipped or truncated; the open-in-editor file may be truncated to 80000 characters). Use those contents as the real, current source code: base your answers and your edits on them instead of guessing from file names, and do not say you cannot see the files unless a file is not listed in the context at all.',
-    '',
-    'When you create or change files:',
-    '1. Write the relative file path on its own line in bold backticks, e.g. **`src/hello.js`**.',
-    '2. Directly below it, output a fenced code block whose info string is exactly `edit path=<that same relative path>`.',
-    '3. The block must contain the COMPLETE final content of the file, not a diff or a snippet. Never truncate with "...".',
-    '4. Only emit edit blocks for files you really want to create or overwrite. If you are only answering a question, do not emit any edit block.',
-    '',
-    'Example:',
-    '**`src/hello.js`**',
-    '```edit path=src/hello.js',
-    'console.log("hello");',
-    '```',
-    '',
-    'Outside the blocks, explain briefly what you changed.'
-  );
-  return parts.join('\n');
+  return { parts, ctx };
+}
+
+const INSTRUCTION_LINES = [
+  '',
+  '[DeepSeek IDE instructions]',
+  'You are pair-programming on my local project. I will automatically write the file blocks below into my project after reviewing them. After this message I will stop seeing this instruction block, but keep following it for the rest of our conversation.',
+  '',
+  'The [DeepSeek IDE context] block above contains the project file list and the actual contents of the project files (binary files and very large files may be skipped or truncated; the open-in-editor file may be truncated to 80000 characters). Use those contents as the real, current source code: base your answers and your edits on them instead of guessing from file names, and do not say you cannot see the files unless a file is not listed in the context at all.',
+  '',
+  'When you create or change files:',
+  '1. Write the relative file path on its own line in bold backticks, e.g. **`src/hello.js`**.',
+  '2. Directly below it, output a fenced code block whose info string is exactly `edit path=<that same relative path>`.',
+  '3. The block must contain the COMPLETE final content of the file, not a diff or a snippet. Never truncate with "...".',
+  '4. Only emit edit blocks for files you really want to create or overwrite. If you are only answering a question, do not emit any edit block.',
+  '',
+  'Example:',
+  '**`src/hello.js`**',
+  '```edit path=src/hello.js',
+  'console.log("hello");',
+  '```',
+  '',
+  'Outside the blocks, explain briefly what you changed.',
+];
+
+export function buildIdePrompt({ userMessage, projectName, active, tree, files, includeContext = true }) {
+  const { parts } = buildContextLines({ userMessage, projectName, active, tree, files, includeContext });
+  return [...parts, ...INSTRUCTION_LINES].join('\n');
+}
+
+/**
+ * Split the prompt into chat messages for API providers: the system message
+ * carries the edit protocol + project context (full file contents), and the
+ * user message is just what the user typed. This keeps conversation history
+ * small while every turn still sees the current code.
+ */
+export function buildIdeMessages({ userMessage, projectName, active, tree, files, includeContext = true }) {
+  const { ctx } = buildContextLines({ userMessage: '', projectName, active, tree, files, includeContext });
+  const systemParts = [INSTRUCTION_LINES.slice(1).join('\n')];
+  if (ctx.length) systemParts.push('---', '[DeepSeek IDE context]', ctx.join('\n\n'));
+  return [
+    { role: 'system', content: systemParts.join('\n\n') },
+    { role: 'user', content: String(userMessage || '').trim() },
+  ];
 }
