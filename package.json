@@ -1,7 +1,7 @@
 {
   "name": "deepseek-ide",
   "productName": "DeepSeek IDE",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "author": "DeepSeek IDE",
   "description": "Desktop IDE that connects your project to DeepSeek Chat (chat.deepseek.com) through real Chrome + Playwright and applies the generated file edits to your project.",

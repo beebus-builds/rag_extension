@@ -22,6 +22,50 @@ function normalizeFrag(f) {
   };
 }
 
+const TOO_LONG_RE = /content is too long|input_exceeds_limit|content_too_long|message you sent is too long|too long to paste/i;
+
+/**
+ * Detect an error sent by chat.deepseek.com in its event stream.
+ *
+ * Observed shape for an over-limit message:
+ *   event: hint
+ *   data: {"content":"Content is too long. Please shorten it and try again.","type":"error","clear_response":true,"finish_reason":"input_exceeds_limit"}
+ *
+ * Returns null when the stream has no recognised error.
+ * @returns {{finishReason: string, message: string, tooLong: boolean} | null}
+ */
+export function parseDeepSeekError(raw) {
+  const text = String(raw || '');
+  let found = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') continue;
+    let obj;
+    try { obj = JSON.parse(payload); } catch { continue; }
+    if (!obj || typeof obj !== 'object') continue;
+    const finishReason = String(obj.finish_reason || obj.finishReason || '');
+    const message = String(obj.content || obj.message || obj.msg || '').trim();
+    const isError = obj.type === 'error' || obj.type === 'warning' || obj.status === 'error' || obj.event === 'error';
+    if (/input_exceeds_limit/i.test(finishReason) || TOO_LONG_RE.test(message) || (isError && TOO_LONG_RE.test(`${finishReason} ${message}`))) {
+      found = {
+        finishReason: finishReason || 'input_exceeds_limit',
+        message: message || 'Content is too long. Please shorten it and try again.',
+        tooLong: true,
+      };
+      if (TOO_LONG_RE.test(message)) break;
+    }
+  }
+  if (!found && TOO_LONG_RE.test(text)) {
+    found = {
+      finishReason: 'input_exceeds_limit',
+      message: 'Content is too long. Please shorten it and try again.',
+      tooLong: true,
+    };
+  }
+  return found;
+}
+
 export function parseDeepSeekSse(raw) {
   const fragments = [];
   let activePath = '';

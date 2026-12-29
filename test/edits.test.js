@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseEdits, normalizeRelPath, buildIdePrompt, buildIdeMessages, filesForPrompt } from '../src/edits.js';
-import { parseDeepSeekSse } from '../src/deepseek-sse.js';
+import {
+  parseEdits, normalizeRelPath, buildIdePrompt, buildIdeMessages, filesForPrompt,
+  rankPathsForPrompt, queryTokens,
+  PROMPT_TOTAL_CHARS, ACTIVE_FILE_MAX_CHARS, PROMPT_FILES_TOTAL_CHARS, PROMPT_FILE_MAX_CHARS,
+} from '../src/edits.js';
+import { parseDeepSeekSse, parseDeepSeekError } from '../src/deepseek-sse.js';
 
 test('parseEdits: raw markdown edit blocks', () => {
   const md = `
@@ -166,6 +170,76 @@ test('buildIdeMessages: system carries context + instructions, user carries the 
   assert.ok(msgs[0].content.indexOf('[DeepSeek IDE instructions]') < msgs[0].content.indexOf('[DeepSeek IDE context]'));
   // The user message itself only appears in the user turn.
   assert.ok(!msgs[0].content.includes('Add a button'));
+});
+
+test('buildIdePrompt stays within DeepSeek input budget and truncates large files', () => {
+  const bigActive = 'a'.repeat(ACTIVE_FILE_MAX_CHARS + 5000);
+  const files = Array.from({ length: 8 }, (_, i) => ({
+    path: `src/file${i}.js`,
+    content: `${i}`.repeat(PROMPT_FILE_MAX_CHARS + 3000),
+    truncated: false,
+  }));
+  const prompt = buildIdePrompt({
+    userMessage: 'Please fix the bug in src/file3.js',
+    projectName: 'bigproject',
+    active: { path: 'src/main.js', content: bigActive },
+    tree: files.map((f) => ({ name: f.path, path: f.path, type: 'file' })),
+    files,
+    omittedFiles: ['src/omitted.js', 'docs/notes.md'],
+  });
+  assert.ok(prompt.length <= PROMPT_TOTAL_CHARS, `prompt was ${prompt.length} chars`);
+  assert.match(prompt, /Open in editor: src\/main\.js/);
+  assert.match(prompt, /\(truncated — file is too large to include in full\)/);
+  assert.match(prompt, /Files not included to keep this message within the input limit/);
+  assert.match(prompt, /src\/omitted\.js/);
+  // Very long user messages are clipped too.
+  const longMsg = buildIdePrompt({ userMessage: 'x'.repeat(50000), projectName: 'p', tree: [] });
+  assert.ok(longMsg.length <= PROMPT_TOTAL_CHARS, `long message prompt was ${longMsg.length} chars`);
+  assert.match(longMsg, /message truncated to fit the input limit/);
+});
+
+test('buildIdeMessages respects the budget too', () => {
+  const msgs = buildIdeMessages({
+    userMessage: 'Explain the project',
+    projectName: 'demo',
+    active: { path: 'src/index.js', content: 'x'.repeat(ACTIVE_FILE_MAX_CHARS + 1000) },
+    tree: [{ name: 'lib.js', path: 'lib.js', type: 'file' }],
+    files: [{ path: 'lib.js', content: 'y'.repeat(PROMPT_FILES_TOTAL_CHARS + 5000), truncated: false }],
+  });
+  assert.ok(msgs[0].content.length <= PROMPT_TOTAL_CHARS, `system message was ${msgs[0].content.length} chars`);
+  assert.match(msgs[0].content, /Open in editor: src\/index\.js/);
+  assert.match(msgs[0].content, /### lib\.js/);
+});
+
+test('rankPathsForPrompt: mentioned/relevant files come first', () => {
+  const paths = ['README.md', 'src/app.py', 'src/card_generator.py', 'tests/test_app.py', 'package.json'];
+  const tokens = queryTokens('How does card_generator.py create cards?');
+  assert.ok(tokens.has('card_generator.py'));
+  const ranked = rankPathsForPrompt(paths, { query: 'How does card_generator.py create cards?', activePath: 'README.md' });
+  assert.equal(ranked[0], 'src/card_generator.py');
+  assert.ok(ranked.indexOf('src/card_generator.py') < ranked.indexOf('package.json'));
+  assert.ok(!ranked.includes('README.md'), 'active file is excluded from the ranked list');
+  // A path mentioned without folder matches its basename too.
+  const ranked2 = rankPathsForPrompt(paths, { query: 'open src/app.py please' });
+  assert.equal(ranked2[0], 'src/app.py');
+});
+
+test('parseDeepSeekError detects the too-long hint and ignores normal frames', () => {
+  const errSse = [
+    'event: ready',
+    'data: {"request_message_id":1,"response_message_id":2}',
+    'event: hint',
+    'data: {"content":"Content is too long. Please shorten it and try again.","type":"error","clear_response":true,"finish_reason":"input_exceeds_limit"}',
+    'event: close',
+    'data: {"click_behavior":"none"}',
+  ].join('\n');
+  const err = parseDeepSeekError(errSse);
+  assert.ok(err);
+  assert.equal(err.tooLong, true);
+  assert.equal(err.finishReason, 'input_exceeds_limit');
+  assert.match(err.message, /Content is too long/);
+  assert.equal(parseDeepSeekError('data: {"p":"response/fragments/-1/content","o":"APPEND","v":"hello"}'), null);
+  assert.equal(parseDeepSeekError('data: {"content":"Welcome back","type":"warning"}'), null);
 });
 
 test('filesForPrompt truncates long lists', () => {

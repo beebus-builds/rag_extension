@@ -4,7 +4,7 @@
 
 ### Your project files. DeepSeek's brain. On your desktop and in your pocket.
 
-[![Version](https://img.shields.io/badge/version-0.2.1-4D6BFE?style=for-the-badge)](https://deepseek.com)
+[![Version](https://img.shields.io/badge/version-0.2.2-4D6BFE?style=for-the-badge)](https://deepseek.com)
 [![Desktop](https://img.shields.io/badge/Desktop-Windows%2010%20%2F%2011%20x64-0078D6?style=for-the-badge&logo=windows11&logoColor=white)](#-desktop-app)
 [![Mobile](https://img.shields.io/badge/Mobile-Android%208.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#-mobile-app)
 [![Powered by DeepSeek](https://img.shields.io/badge/Powered%20by-DeepSeek-4D6BFE?style=for-the-badge)](#how-it-works)
@@ -19,19 +19,20 @@
 
 | App | File | Size | Platform |
 | :--- | :--- | ---: | :--- |
-| 🖥️ **Desktop** — installer | `DeepSeek-IDE-Setup-0.2.1.exe` | 118.5 MB | Windows 10 / 11 (x64) |
-| 🖥️ **Desktop** — portable | `DeepSeek-IDE-Portable-0.2.1.exe` | 107.7 MB | Windows 10 / 11 (x64) — no install needed |
-| 📱 **Mobile** | `DeepSeek-IDE-Mobile-0.2.1.apk` | 0.3 MB | Android 8.0+ (API 26+) |
+| 🖥️ **Desktop** — installer | `DeepSeek-IDE-Setup-0.2.2.exe` | 118.5 MB | Windows 10 / 11 (x64) |
+| 🖥️ **Desktop** — portable | `DeepSeek-IDE-Portable-0.2.2.exe` | 107.7 MB | Windows 10 / 11 (x64) — no install needed |
+| 📱 **Mobile** | `DeepSeek-IDE-Mobile-0.2.2.apk` | 0.3 MB | Android 8.0+ (API 26+) |
 
 > The two desktop executables are the **same application**. Use **Setup** for a normal install, or **Portable** to run it straight from this folder or a USB stick.
 
-### ✨ New in 0.2.1 — DeepSeek reads your actual code
+### ✨ New in 0.2.2 — fixes "Content is too long" on DeepSeek Web
 
-- **Full file contents, not just names.** Every message now carries the real contents of your project's text files. DeepSeek can answer questions about your code and write edits that fit it, instead of guessing from a file list.
-- **The open file is included too**, once, with up to 80,000 characters.
-- **Binary and oversized files are skipped**, and anything truncated is labelled right in the message.
-- **A clear context budget** keeps requests inside DeepSeek's window: up to 120 files and about 300,000 characters of code per message (including the open file).
-- **Mobile history stays lean.** Older chat turns keep only what you typed, so the latest message can carry the current code without resending stale copies.
+- **Prompts always fit DeepSeek's input limit.** The whole message is now capped well below DeepSeek Web's single-message limit (~40,000 characters), so DeepSeek no longer rejects your request with *"Content is too long. Please shorten it and try again."* and returns an empty reply.
+- **Relevant code is chosen smartly.** Files you mention by name or path come first, followed by entry points like `README.md`, `requirements.txt` and `app.py`; the open file gets the largest share. Less relevant files are listed by name and omitted with a note in the message, so DeepSeek knows they exist and can ask for one.
+- **Clear truncation and omission notes.** Any file cut to fit is marked `(truncated)` in the message, and the context block lists omitted files — no silent gaps or invented code.
+- **Real error instead of a stale reply.** If DeepSeek still rejects a message, the app now shows an actionable error (ask about a specific file, start a new chat) instead of returning an old answer from the same chat.
+- **Mobile shares the same budget** and also sends relevance-ranked project files (not just the file list), using the same limits.
+- **DeepSeek still reads your actual code:** file contents are included on every request — just selected and trimmed to fit.
 
 ### ✨ Update — VS Code-style UI + any AI provider (desktop & mobile)
 
@@ -64,11 +65,11 @@
 
 ### Quick start
 
-1. **Run** `DeepSeek-IDE-Setup-0.2.1.exe` (or `DeepSeek-IDE-Portable-0.2.1.exe`).
+1. **Run** `DeepSeek-IDE-Setup-0.2.2.exe` (or `DeepSeek-IDE-Portable-0.2.2.exe`).
    *Not code-signed → if Windows SmartScreen appears, choose **More info → Run anyway**.*
 2. **Pick your project folder** on the welcome screen with **Browse…** (or type its path).
 3. **Choose your model** in the chat header. For **DeepSeek Web** (default, free with your web account): click **Open Chrome** in the status bar, sign in once on `chat.deepseek.com` — the dedicated profile remembers you and your everyday browser is untouched. For an API provider: open **Settings** (gear icon), select the provider, paste your API key, pick/refresh a model, **Test connection**, then select it in the header.
-4. Open a file in the explorer to pin it as the **open file**. The rest of your project's text files are sent automatically. Type your request in the chat input and press **Enter** (Shift+Enter for a new line).
+4. Open a file in the explorer to pin it as the **open file** (it gets the largest share of the message). The most relevant project files are sent automatically with it. Type your request in the chat input and press **Enter** (Shift+Enter for a new line).
 5. The reply streams into the chat panel (with reasoning shown when available). Proposed file edits appear under **Proposed changes** with a diff.
 6. Click **Apply** on one file or **Apply all**. Open tabs refresh automatically, and previous versions are backed up.
 7. **Keyboard shortcuts:** **Ctrl+K** command palette, **Ctrl+P** quick open, **Ctrl+Shift+F** project search, **Ctrl+S** save, **Ctrl+B** toggle sidebar/chat. Use the command palette or status bar to switch light/dark theme.
@@ -86,12 +87,12 @@
 
 ### Quick start
 
-1. Copy `DeepSeek-IDE-Mobile-0.2.1.apk` to your phone and open it. When Android asks, allow **Install unknown apps** for the app you're opening it with. It installs over 0.2.0 with the same signing key, so your workspace, chat history and API key are kept.
+1. Copy `DeepSeek-IDE-Mobile-0.2.2.apk` to your phone and open it. When Android asks, allow **Install unknown apps** for the app you're opening it with. It installs over 0.2.1 with the same signing key, so your workspace, chat history and API key are kept.
 2. On first launch you get a small sample project (`README.md`, `src/hello.js`) in the app's private storage.
 3. Tap **⚙**, pick a **provider** (DeepSeek API is the default), and paste its **API key** — for DeepSeek get one at [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys). Pick or type a **model**, tap **Test & refresh models** to verify the key and load the provider's model list, optionally switch on **Thinking mode**, then **Save settings**. Each provider keeps its own key, model and custom base URL, so you can switch providers without re-entering anything.
 4. **Files** — browse, open, create (**＋ New file**) or delete files.<br>
    **Editor** — syntax-highlighted editing with **Save**.<br>
-   **Chat** — describe a feature or fix. Replies stream in. The app sends the full contents of your workspace's text files; "Include open file" also pins the file currently open in the editor.<br>
+   **Chat** — describe a feature or fix. Replies stream in. The app sends the most relevant workspace text files within the same prompt budget as desktop; "Include open file" also pins the file currently open in the editor.<br>
    **Changes** — every proposed file appears as a diff card. Tap **Apply** on one or **Apply all**.
 5. Overwritten files are backed up automatically, and deleting a file keeps a backup too. The last 20 backup sets are kept on the device.
 
@@ -129,7 +130,7 @@ flowchart LR
     FILES -.->|"backup before write"| BAK["Backups"]
 ```
 
-The IDE rebuilds each request as your prompt plus the full contents of the project's text files, the open file and the edit-format instructions, then inserts it into the normal chat page (using the native React-safe value setter so very large prompts land instantly) and presses Enter. DeepSeek's reply is recovered as raw markdown using three independent methods:
+The IDE rebuilds each request as your prompt plus the open file, the most relevant project text files and the edit-format instructions, fits the whole message under DeepSeek's input limit (~34,000 characters budget, with omitted/truncated files marked), then inserts it into the normal chat page (using the native React-safe value setter so prompts land instantly) and presses Enter. DeepSeek's reply is recovered as raw markdown using three independent methods:
 
 | Priority | Method | When it's used |
 | :---: | :--- | :--- |
@@ -216,6 +217,7 @@ If DeepSeek doesn't follow the format, you'll see **"No file changes were found 
 | API provider says "Add your … API key" / 401 | Open **Settings**, select the provider, paste a valid key and click **Test connection** |
 | API provider returns 404 or empty model list | Click **Refresh models** and pick one from the list, or check the model name / base URL (for custom servers include `/v1` if the server expects it) |
 | DeepSeek Web composer is busy | Wait for the current reply in the Chrome window to finish (or close any dialog), then send again |
+| "DeepSeek rejected the message because the input is too long" | The app already trims the prompt to fit; ask about a specific file (mention its path/name), close huge open files, or start a new chat so the failed message isn't part of the conversation, then send again |
 | "No file changes were found in this reply" | The reply had no `edit path=` blocks; ask DeepSeek to rewrite the files using the format |
 | Mobile can't install the APK | Allow **Install unknown apps** for the file manager/browser you're opening it with |
 | Mobile says invalid API key | Re-enter the key for that provider in **⚙** and tap **Test & refresh models** |
@@ -227,13 +229,13 @@ If DeepSeek doesn't follow the format, you'll see **"No file changes were found 
 
 ## 🔐 Package integrity
 
-These are the ready-to-use 0.2.1 packages. Each desktop package is self-contained, and the APK needs no build tools.
+These are the ready-to-use 0.2.2 packages. Each desktop package is self-contained, and the APK needs no build tools.
 
 | File | Size | SHA-256 |
 | :--- | ---: | :--- |
-| `DeepSeek-IDE-Setup-0.2.1.exe` | 118.48 MB | `8E56807968579626257ECEC88B3DCA492543E75628398EA6466B18AFE4C6335A` |
-| `DeepSeek-IDE-Portable-0.2.1.exe` | 107.65 MB | `AC814C52B5B71E886B8BE3E19CA67EC4EA10DBF01BE51EA1444918E1183903DB` |
-| `DeepSeek-IDE-Mobile-0.2.1.apk` | 0.30 MB | `09A02CD16C317F28E6137E1DC49C87EC7B5403B289A2B162FF62DBFA3C11027F` |
+| `DeepSeek-IDE-Setup-0.2.2.exe` | 118.49 MB | `EB3CFCC9DD8B67DEB9ABB229974114BC139F9613EA605FED0A5DF600B801B217` |
+| `DeepSeek-IDE-Portable-0.2.2.exe` | 107.66 MB | `32D7D6C8506E3E34CB525EA97942BD2AC49C238AF7A753E6A77955B3EC0A193D` |
+| `DeepSeek-IDE-Mobile-0.2.2.apk` | 0.30 MB | `46BF6C9CE854281B129F437336093C79C3AA9F4D0D5F16D70E564D073A75F12A` |
 
 On Windows, verify a download with `Get-FileHash <file> -Algorithm SHA256`; on Linux/macOS use `sha256sum <file>`.
 
@@ -251,7 +253,7 @@ On Windows, verify a download with `Get-FileHash <file> -Algorithm SHA256`; on L
 
 <div align="center">
 
-**DeepSeek IDE · v0.2.1**
+**DeepSeek IDE · v0.2.2**
 
 *Built for people who'd rather review a diff than copy-paste code from a chat window.*
 

@@ -409,6 +409,32 @@ test('app API: providers settings, model refresh, connection test, search', asyn
   await post('/api/settings', { action: 'select', provider: 'deepseek-web' });
 });
 
+test('project.collectPromptFiles ranks relevant files first and enforces the budget', async () => {
+  const projectDir = path.join(tmp, 'budget-project');
+  await fsp.mkdir(path.join(projectDir, 'src'), { recursive: true });
+  await fsp.writeFile(path.join(projectDir, 'src', 'card_generator.py'), 'def gen():\n    return "cards"\n');
+  await fsp.writeFile(path.join(projectDir, 'src', 'big.js'), 'x'.repeat(20000));
+  await fsp.writeFile(path.join(projectDir, 'README.md'), '# readme\n');
+  await fsp.writeFile(path.join(projectDir, 'package.json'), '{}\n');
+  project.setRoot(projectDir);
+  const out = await project.collectPromptFiles({
+    query: 'Explain src/card_generator.py and big.js',
+    activePath: 'README.md',
+    perFileChars: 4000,
+    totalChars: 6000,
+    maxFiles: 2,
+  });
+  assert.equal(out.files.length, 2);
+  assert.equal(out.files[0].path, 'src/card_generator.py');
+  assert.equal(out.files[1].path, 'src/big.js');
+  assert.equal(out.files[1].truncated, true);
+  assert.ok(out.files[1].content.length <= 4000);
+  assert.ok(out.totalChars <= 6000);
+  assert.ok(out.omitted.includes('package.json'));
+  assert.ok(!out.files.some((f) => f.path === 'README.md'));
+  assert.ok(!out.omitted.includes('README.md'), 'the active file is excluded, not listed as omitted');
+});
+
 async function readChatSse(resp, onEvent) {
   const events = [];
   const reader = resp.body.getReader();

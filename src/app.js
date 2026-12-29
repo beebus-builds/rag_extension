@@ -7,7 +7,7 @@ import * as providers from './providers.js';
 import * as llm from './llm.js';
 import {
   buildIdePrompt, buildIdeMessages, parseEdits, normalizeRelPath,
-  ACTIVE_FILE_MAX_CHARS, PROMPT_FILES_TOTAL_CHARS,
+  PROMPT_FILE_MAX_CHARS, PROMPT_FILES_TOTAL_CHARS,
 } from './edits.js';
 import { mockReplyFor } from './mock.js';
 
@@ -241,16 +241,27 @@ export function createApp() {
         active = { path: rel, content };
       }
       // Give the model the actual file contents, not just the file names.
+      // Files are ranked by relevance to the request and kept within a budget
+      // that stays safely under DeepSeek Web's ~40,000-character message cap.
       // The open file is included separately (up to ACTIVE_FILE_MAX_CHARS), so it
       // is left out of the project-files block to avoid sending it twice.
-      const activeChars = active && typeof active.content === 'string'
-        ? Math.min(active.content.length, ACTIVE_FILE_MAX_CHARS)
-        : 0;
+      const activeIncluded = !!(active && typeof active.content === 'string');
       const fileContents = await project.collectPromptFiles({
-        exclude: active && typeof active.content === 'string' ? [active.path] : [],
-        totalChars: Math.max(0, PROMPT_FILES_TOTAL_CHARS - activeChars),
+        exclude: activeIncluded ? [active.path] : [],
+        perFileChars: PROMPT_FILE_MAX_CHARS,
+        totalChars: PROMPT_FILES_TOTAL_CHARS,
+        query: text,
+        activePath: activeIncluded ? active.path : null,
       });
       const kb = Math.max(1, Math.round(fileContents.totalChars / 1024));
+      const includedCount = fileContents.files.length;
+      const omittedCount = fileContents.omitted?.length || 0;
+      const truncatedCount = fileContents.truncated?.length || 0;
+      const contextBits = [];
+      if (includedCount) contextBits.push(`${includedCount} project file${includedCount === 1 ? '' : 's'} (${kb} KB of code)`);
+      if (truncatedCount) contextBits.push(`${truncatedCount} truncated`);
+      if (omittedCount) contextBits.push(`${omittedCount} omitted to fit the input limit`);
+      const contextLabel = contextBits.join(', ');
 
       if (sel.mode === 'web') {
         const prompt = buildIdePrompt({
@@ -259,12 +270,11 @@ export function createApp() {
           active,
           tree: project.getTree(),
           files: fileContents.files,
+          omittedFiles: fileContents.omitted || [],
         });
         send({
           type: 'status',
-          text: fileContents.files.length
-            ? `Sending ${fileContents.files.length} project files (${kb} KB of code) to DeepSeek…`
-            : 'Sending to DeepSeek…',
+          text: contextLabel ? `Sending ${contextLabel} to DeepSeek…` : 'Sending to DeepSeek…',
         });
         let lastDelta = 0;
         const result = await ds.sendMessage({
@@ -286,13 +296,14 @@ export function createApp() {
           active,
           tree: project.getTree(),
           files: fileContents.files,
+          omittedFiles: fileContents.omitted || [],
         });
         const msgs = [sysMsg, ...apiHistory, userMsg];
         const modelLabel = sel.model ? ` · ${sel.model}` : '';
         send({
           type: 'status',
-          text: fileContents.files.length
-            ? `Asking ${sel.name}${modelLabel} with ${fileContents.files.length} project files (${kb} KB of code)…`
+          text: contextLabel
+            ? `Asking ${sel.name}${modelLabel} with ${contextLabel}…`
             : `Asking ${sel.name}${modelLabel}…`,
         });
 
@@ -380,24 +391,38 @@ export function createApp() {
     };
     try {
       frame({ request_message_id: 1, response_message_id: 2, model_type: 'default' }, 'ready');
-      await sleep(60);
-      frame({ v: { response: { message_id: 2, role: 'ASSISTANT', fragments: [{ type: 'THINK', content: think.slice(0, 20) }] } } });
-      await sleep(40);
-      frame({ p: 'response/fragments/0/content', o: 'APPEND', v: think.slice(20) });
-      await sleep(80);
-      frame({ p: 'response/fragments', o: 'APPEND', v: [{ type: 'RESPONSE', content: '' }] });
-      const chunks = [];
-      for (let i = 0; i < reply.length; i += 26) chunks.push(reply.slice(i, i + 26));
-      let toggle = 0;
-      for (const chunk of chunks) {
-        if (toggle++ % 2 === 0) frame({ p: 'response/fragments/-1/content', o: 'APPEND', v: chunk });
-        else frame({ v: chunk }); // bare continuation: sticky path
-        await sleep(45);
-        if (res.writableEnded) return;
+      if (/MOCK-TOO-LONG/.test(prompt)) {
+        // Test hook: mirror DeepSeek Web's rejection of overly long inputs.
+        await sleep(30);
+        frame({
+          content: 'Content is too long. Please shorten it and try again.',
+          type: 'error',
+          clear_response: true,
+          finish_reason: 'input_exceeds_limit',
+        }, 'hint');
+        frame({ click_behavior: 'none' }, 'close');
+      } else {
+        await sleep(60);
+        frame({ v: { response: { message_id: 2, role: 'ASSISTANT', fragments: [{ type: 'THINK', content: think.slice(0, 20) }] } } });
+        await sleep(40);
+        frame({ p: 'response/fragments/0/content', o: 'APPEND', v: think.slice(20) });
+        await sleep(80);
+        frame({ p: 'response/fragments', o: 'APPEND', v: [{ type: 'RESPONSE', content: '' }] });
+        const chunks = [];
+        for (let i = 0; i < reply.length; i += 26) chunks.push(reply.slice(i, i + 26));
+        let toggle = 0;
+        for (const chunk of chunks) {
+          if (toggle++ % 2 === 0) frame({ p: 'response/fragments/-1/content', o: 'APPEND', v: chunk });
+          else frame({ v: chunk }); // bare continuation: sticky path
+          await sleep(45);
+          if (res.writableEnded) break;
+        }
+        if (!res.writableEnded) {
+          frame({ p: 'response/status', o: 'SET', v: 'FINISHED' });
+          frame({ updated_at: Date.now() }, 'update_session');
+          frame({ click_behavior: 'none' }, 'close');
+        }
       }
-      frame({ p: 'response/status', o: 'SET', v: 'FINISHED' });
-      frame({ updated_at: Date.now() }, 'update_session');
-      frame({ click_behavior: 'none' }, 'close');
     } catch { /* client went away */ }
     if (!res.writableEnded) res.end();
   });

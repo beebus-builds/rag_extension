@@ -160,6 +160,14 @@ try {
   // the think text must not leak into the reply
   assert.ok(!/The user wants a file change/.test(r2.done.reply), 'THINK fragment leaked into reply');
 
+  // --- scenario 2b: DeepSeek "Content is too long" error is surfaced, not returned as a reply ---
+  const rTooLong = await chat({ message: 'MOCK-TOO-LONG please explain this project', activeFile: 'src/app.js', includeActiveFile: true });
+  assert.ok(rTooLong.error, 'expected an error event for the too-long response');
+  assert.equal(rTooLong.error.code, 'PROMPT_TOO_LONG');
+  assert.match(rTooLong.error.message, /input is too long/i);
+  assert.ok(!rTooLong.done, 'no done event should be sent for a rejected message');
+  console.log('✓ DeepSeek "Content is too long" error surfaced as PROMPT_TOO_LONG');
+
   const ap2 = await api('/api/apply', { method: 'POST', body: { edits: r2.done.edits.map(({ path: p, content }) => ({ path: p, content })) } });
   assert.equal(ap2.applied[0].created, false);
   assert.ok(ap2.backupsDir, 'backup dir expected for overwritten file');

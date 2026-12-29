@@ -3,7 +3,10 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR } from './config.js';
-import { normalizeRelPath } from './edits.js';
+import {
+  normalizeRelPath, rankPathsForPrompt,
+  PROMPT_FILE_MAX_CHARS, PROMPT_FILES_TOTAL_CHARS,
+} from './edits.js';
 
 const IGNORED_DIRS = new Set([
   'node_modules', '.git', '.hg', '.svn', '.next', '.nuxt', '.svelte-kit', '.turbo',
@@ -140,29 +143,33 @@ function flattenFiles(tree) {
 
 /**
  * Read the text contents of the project's files so the cloud model can actually
- * see the code (not just the file names). Binary files and files bigger than the
- * editor limit are skipped; large text files are truncated and the total size is
- * capped so the message stays inside the model's context window.
- * @returns {Promise<{files: {path: string, content: string, truncated: boolean}[], skipped: {path: string, reason: string}[], truncated: string[], totalChars: number}>}
+ * see the code (not just the file names). Files are ranked by relevance to the
+ * user's request (explicitly mentioned paths first), then read until the prompt
+ * budget is full. Binary files and files bigger than the editor limit are
+ * skipped; large text files are truncated and the total size is capped so the
+ * message stays inside DeepSeek's input limit.
+ * @returns {Promise<{files: {path: string, content: string, truncated: boolean}[], skipped: {path: string, reason: string}[], omitted: string[], truncated: string[], totalChars: number, totalFiles: number}>}
  */
 export async function collectPromptFiles({
   exclude = [],
-  perFileChars = 80000,
-  totalChars = 300000,
-  maxFiles = 120,
+  perFileChars = PROMPT_FILE_MAX_CHARS,
+  totalChars = PROMPT_FILES_TOTAL_CHARS,
+  maxFiles = 40,
+  query = '',
+  activePath = null,
 } = {}) {
-  if (!projectRoot) return { files: [], skipped: [], truncated: [], totalChars: 0 };
+  if (!projectRoot) return { files: [], skipped: [], omitted: [], truncated: [], totalChars: 0, totalFiles: 0 };
   const skipSet = new Set((exclude || []).filter(Boolean));
-  const paths = flattenFiles(getTree())
-    .filter((p) => !skipSet.has(p))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  const allPaths = flattenFiles(getTree()).filter((p) => !skipSet.has(p));
+  const paths = rankPathsForPrompt(allPaths, { query, activePath });
   const files = [];
   const skipped = [];
+  const omitted = [];
   const truncated = [];
   let used = 0;
   for (const p of paths) {
-    if (files.length >= maxFiles) { skipped.push({ path: p, reason: 'too many files' }); continue; }
-    if (used >= totalChars) { skipped.push({ path: p, reason: 'context limit' }); continue; }
+    if (files.length >= maxFiles) { skipped.push({ path: p, reason: 'too many files' }); omitted.push(p); continue; }
+    if (used >= totalChars) { skipped.push({ path: p, reason: 'context limit' }); omitted.push(p); continue; }
     let file;
     try {
       file = await readFile(p);
@@ -178,7 +185,7 @@ export async function collectPromptFiles({
     files.push({ path: p, content, truncated: cut });
     if (cut) truncated.push(p);
   }
-  return { files, skipped, truncated, totalChars: used };
+  return { files, skipped, omitted, truncated, totalChars: used, totalFiles: allPaths.length };
 }
 
 function isProbablyBinary(buf) {

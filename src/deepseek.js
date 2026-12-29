@@ -15,7 +15,7 @@ import path from 'node:path';
 import {
   CHAT_URL, CDP_URL, CDP_PORT, EXTERNAL_CDP_URL, PROFILE_DIR, CHROME_HEADLESS, CHAT_TIMEOUT_MS,
 } from './config.js';
-import { parseDeepSeekSse } from './deepseek-sse.js';
+import { parseDeepSeekSse, parseDeepSeekError } from './deepseek-sse.js';
 
 const COMPLETION_PATH = '/api/v0/chat/completion';
 
@@ -313,6 +313,29 @@ async function snapshotAnswer(pg) {
   } catch { return null; }
 }
 
+const PAGE_TOO_LONG_RE = /content is too long|input_exceeds_limit|message you sent is too long|too long to paste/i;
+
+function tooLongError(detail) {
+  const suffix = detail ? ` (${detail})` : '';
+  return appError('PROMPT_TOO_LONG',
+    `DeepSeek rejected the message because the input is too long${suffix}. ` +
+    'The IDE already limits how much project code it sends: try asking about a specific file (mention its path or name), ' +
+    'close very large files in the editor, start a new chat if this chat already contains a long failed message, then send again.');
+}
+
+/** Snapshot visible "input too long" error nodes so old errors in the chat aren't mistaken for new ones. */
+async function snapshotPageErrors(pg) {
+  try {
+    return await pg.evaluate(() => {
+      const re = /content is too long|input_exceeds_limit|message you sent is too long|too long to paste/i;
+      const els = [...document.querySelectorAll('*')]
+        .filter((el) => el.children.length === 0 && re.test(el.textContent || ''));
+      const last = els.length ? String(els[els.length - 1].textContent || '').trim() : '';
+      return { count: els.length, text: last.slice(0, 300) };
+    });
+  } catch { return { count: 0, text: '' }; }
+}
+
 async function readClipboard(pg) {
   try {
     const t = await pg.evaluate(() => navigator.clipboard.readText());
@@ -541,6 +564,7 @@ export async function sendMessage({ prompt, onProgress, extraction = 'auto' }) {
 
     const before = await snapshotAnswer(page);
     const beforeCount = before ? before.count : 0;
+    const errorsBefore = await snapshotPageErrors(page);
     const seqAtStart = net.seq;
     const start = Date.now();
 
@@ -560,6 +584,13 @@ export async function sendMessage({ prompt, onProgress, extraction = 'auto' }) {
     let domSeen = false;
     let candidate = '';
     let noResponseDeadline = 0;
+    let lastErrorCheck = 0;
+
+    const checkNewPageError = async () => {
+      const snap = await snapshotPageErrors(page);
+      const isNew = snap.count > errorsBefore.count || (snap.text && snap.text !== errorsBefore.text);
+      return isNew && PAGE_TOO_LONG_RE.test(snap.text) ? snap.text : '';
+    };
 
     for (;;) {
       if (Date.now() - start > CHAT_TIMEOUT_MS) {
@@ -580,12 +611,26 @@ export async function sendMessage({ prompt, onProgress, extraction = 'auto' }) {
         const netDone = gotNet && net.inflight === 0;
         const domStable = domSeen && candidate.trim().length > 0 && (Date.now() - lastChange) > 2500 && !snap.stop;
 
-        if (netDone) { await sleep(250); break; }
+        if (netDone) {
+          const streamErr = net.lastRaw ? parseDeepSeekError(net.lastRaw) : null;
+          if (streamErr?.tooLong) throw tooLongError(streamErr.message);
+          await sleep(250);
+          break;
+        }
         if (!gotNet && domStable && Date.now() - start > 4000) break;
 
         if (!gotNet && !domSeen) {
+          // DeepSeek may reject the message with an error hint and no reply at
+          // all; surface that instead of waiting for the no-response timeout.
+          if (Date.now() - lastErrorCheck > 800) {
+            lastErrorCheck = Date.now();
+            const pageErr = await checkNewPageError();
+            if (pageErr) throw tooLongError(pageErr);
+          }
           if (!noResponseDeadline) noResponseDeadline = Date.now() + 30000;
           if (Date.now() > noResponseDeadline) {
+            const pageErr = await checkNewPageError();
+            if (pageErr) throw tooLongError(pageErr);
             throw appError('NO_RESPONSE', 'DeepSeek did not start replying. Look at the Chrome window — it may be asking for something.');
           }
         }
@@ -593,29 +638,43 @@ export async function sendMessage({ prompt, onProgress, extraction = 'auto' }) {
       await sleep(300);
     }
 
+    // Surface the server's error hint (also catches errors shown only in the DOM).
+    const streamErr = net.lastRaw && net.lastRawAt >= start - 1500 ? parseDeepSeekError(net.lastRaw) : null;
+    if (streamErr?.tooLong) throw tooLongError(streamErr.message);
+    const pageErrAfter = await checkNewPageError();
+    if (pageErrAfter) throw tooLongError(pageErrAfter);
+
     // One more read of the final DOM text.
     const finalSnap = await snapshotAnswer(page);
-    if (finalSnap && finalSnap.text) candidate = finalSnap.text;
+    if (finalSnap && finalSnap.count > beforeCount) domSeen = true;
+    if (finalSnap && finalSnap.text) candidate = domSeen ? finalSnap.text : '';
 
-    const order = extraction && extraction !== 'auto' ? [extraction] : ['sse', 'clipboard', 'dom'];
+    const explicit = extraction && extraction !== 'auto' ? extraction : null;
+    const allow = (mode) => !explicit || explicit === mode;
     let reply = '';
     let source = '';
-    for (const mode of order) {
-      if (mode === 'sse') {
-        if (net.lastRaw && net.lastRawAt >= start - 1500) {
-          const parsed = parseDeepSeekSse(net.lastRaw);
-          if (parsed.text && parsed.text.trim()) { reply = parsed.text; source = 'sse'; break; }
-        }
-      } else if (mode === 'clipboard') {
-        const t = await extractViaClipboard(page);
-        if (t && t.trim()) { reply = t; source = 'clipboard'; break; }
-      } else if (mode === 'dom') {
-        const t = await extractViaDom(page);
-        if (t && t.trim()) { reply = t; source = 'dom'; break; }
-      }
+    if (allow('sse') && net.lastRaw && net.lastRawAt >= start - 1500) {
+      const parsed = parseDeepSeekSse(net.lastRaw);
+      if (parsed.text && parsed.text.trim()) { reply = parsed.text; source = 'sse'; }
     }
-    if (!reply && candidate.trim()) { reply = candidate; source = 'dom-text'; }
-    if (!reply.trim()) throw appError('EMPTY_REPLY', 'DeepSeek finished without returning any text.');
+    // Clipboard / DOM fallbacks must only look at a NEW answer block, otherwise
+    // an older assistant reply in the same chat could be mistaken for this one.
+    if (!reply && domSeen && allow('clipboard')) {
+      const t = await extractViaClipboard(page);
+      if (t && t.trim()) { reply = t; source = 'clipboard'; }
+    }
+    if (!reply && domSeen && allow('dom')) {
+      const t = await extractViaDom(page);
+      if (t && t.trim()) { reply = t; source = 'dom'; }
+    }
+    if (!reply && domSeen && candidate.trim()) { reply = candidate; source = 'dom-text'; }
+    if (!reply.trim()) {
+      if (!domSeen) {
+        throw appError('EMPTY_REPLY',
+          'DeepSeek finished without returning a new reply. Look at the Chrome window — it may have shown an error, or this chat may be full. Start a new chat and try again.');
+      }
+      throw appError('EMPTY_REPLY', 'DeepSeek finished without returning any text.');
+    }
 
     return { reply, source };
   } finally {

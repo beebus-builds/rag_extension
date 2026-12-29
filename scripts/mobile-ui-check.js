@@ -16,7 +16,7 @@ await context.addInitScript(() => {
     models: { 'deepseek-api': 'deepseek-chat' },
     customBaseUrl: '',
     thinking: false,
-    version: '0.2.1',
+    version: '0.2.2',
   };
   let tree = { ok: true, tree: [{ type: 'file', name: 'app.js', path: 'src/app.js' }] };
   const N = {

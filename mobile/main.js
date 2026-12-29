@@ -18,7 +18,10 @@ import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
 import { python } from '@codemirror/lang-python';
 import { diffLines } from 'diff';
-import { parseEdits, buildIdePrompt, normalizeRelPath } from '../src/edits.js';
+import {
+  parseEdits, buildIdePrompt, normalizeRelPath, rankPathsForPrompt,
+  PROMPT_FILE_MAX_CHARS, PROMPT_FILES_TOTAL_CHARS,
+} from '../src/edits.js';
 import { PROVIDERS } from '../src/providerPresets.js';
 
 const $ = (id) => document.getElementById(id);
@@ -44,7 +47,7 @@ function defaultSettings() {
     models: {},
     customBaseUrl: '',
     thinking: false,
-    version: '0.2.1',
+    version: '0.2.2',
   };
 }
 
@@ -660,6 +663,37 @@ function buildHistory() {
   return merged;
 }
 
+/** Read project text files ranked by relevance, within the same prompt budget as desktop. */
+function collectProjectFiles(query, activePath, includeActive) {
+  const paths = [];
+  (function walk(nodes) {
+    for (const n of nodes || []) {
+      if (n.type === 'file') paths.push(n.path);
+      else if (Array.isArray(n.children)) walk(n.children);
+    }
+  })(S.tree);
+  const excluded = includeActive && activePath ? activePath : null;
+  const ranked = rankPathsForPrompt(paths, { query, activePath: excluded });
+  const files = [];
+  const omitted = [];
+  let used = 0;
+  const maxFiles = 40;
+  for (const p of ranked) {
+    if (files.length >= maxFiles || used >= PROMPT_FILES_TOTAL_CHARS) { omitted.push(p); continue; }
+    let r;
+    try { r = callRaw('readFile', p); } catch { r = null; }
+    if (!r || r.ok === false || typeof r.content !== 'string') continue;
+    if (r.content.includes('\0')) continue; // skip binary files
+    const cap = Math.min(PROMPT_FILE_MAX_CHARS, PROMPT_FILES_TOTAL_CHARS - used);
+    let content = r.content;
+    let truncated = false;
+    if (content.length > cap) { content = content.slice(0, cap); truncated = true; }
+    used += content.length;
+    files.push({ path: p, content, truncated });
+  }
+  return { files, omitted };
+}
+
 function sendChat() {
   if (S.busy) return;
   const input = $('chat-input');
@@ -687,11 +721,14 @@ function sendChat() {
   const buf = activeBuffer();
   const includeActive = $('include-active').checked;
   const active = includeActive && buf ? { path: buf.path, content: buf.content } : null;
+  const fileCtx = collectProjectFiles(text, buf?.path || null, includeActive);
   const prompt = buildIdePrompt({
     userMessage: text,
     projectName: 'My Mobile Project',
     active,
     tree: S.tree,
+    files: fileCtx.files,
+    omittedFiles: fileCtx.omitted,
     includeContext: true,
   });
 
@@ -704,7 +741,9 @@ function sendChat() {
   S.busy = true;
   S.streamText = '';
   S.streamReasoning = '';
-  S.streamStatus = `Sending to ${provider.name}…`;
+  S.streamStatus = fileCtx.files.length
+    ? `Sending ${fileCtx.files.length} project file${fileCtx.files.length === 1 ? '' : 's'} to ${provider.name}…`
+    : `Sending to ${provider.name}…`;
   S.streamTextHadOutput = false;
   S.lastStreamRender = 0;
   input.value = '';
@@ -1022,7 +1061,7 @@ function openSettings() {
   };
   refreshedModels = new Map();
   S.testProviderId = '';
-  $('app-version').textContent = 'v' + (S.settings.version || '0.2.1');
+  $('app-version').textContent = 'v' + (S.settings.version || '0.2.2');
   $('test-result').textContent = '';
   $('test-result').className = 'test-result';
   $('btn-test-key').disabled = false;

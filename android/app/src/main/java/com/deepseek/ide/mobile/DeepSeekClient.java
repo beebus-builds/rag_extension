@@ -121,7 +121,7 @@ final class DeepSeekClient {
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "text/event-stream");
             if (!apiKey.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + apiKey);
-            conn.setRequestProperty("User-Agent", "DeepSeekIDE-Mobile/0.2.1");
+            conn.setRequestProperty("User-Agent", "DeepSeekIDE-Mobile/0.2.2");
 
             JSONObject body = new JSONObject();
             body.put("model", model);
@@ -282,7 +282,7 @@ final class DeepSeekClient {
             conn.setRequestProperty("Accept", "text/event-stream");
             conn.setRequestProperty("x-api-key", apiKey);
             conn.setRequestProperty("anthropic-version", ANTHROPIC_VERSION);
-            conn.setRequestProperty("User-Agent", "DeepSeekIDE-Mobile/0.2.1");
+            conn.setRequestProperty("User-Agent", "DeepSeekIDE-Mobile/0.2.2");
 
             JSONObject body = new JSONObject();
             body.put("model", model);
@@ -663,7 +663,7 @@ final class DeepSeekClient {
             } else if (!apiKey.isEmpty()) {
                 conn.setRequestProperty("Authorization", "Bearer " + apiKey);
             }
-            conn.setRequestProperty("User-Agent", "DeepSeekIDE-Mobile/0.2.1");
+            conn.setRequestProperty("User-Agent", "DeepSeekIDE-Mobile/0.2.2");
             int code = conn.getResponseCode();
             InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
             String raw = is != null ? readAll(is) : "";
