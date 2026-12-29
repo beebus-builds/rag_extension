@@ -1,176 +1,222 @@
-# DeepSeek IDE
+<div align="center">
 
-A small local IDE (file explorer + code editor + chat) that lets you **chat with DeepSeek Cloud in your own signed-in account** and have the file changes it writes land directly in your project.
+# ◆ DeepSeek IDE
 
-It works exactly like a human using chat.deepseek.com:
+### Your project files. DeepSeek's brain. On your desktop and in your pocket.
 
-```
-your project folder ──► IDE (server + browser UI)
-        │  picks a message: your prompt + file list + open file + edit-format instructions
-        ▼
-  Chrome (real Chrome, dedicated profile, launched once and remembered)
-        │  Playwright types the message into chat.deepseek.com, presses Enter
-        ▼
-  DeepSeek Cloud replies ──► IDE reads the raw reply
-        │  SSE stream sniff  →  Copy button/clipboard  →  rendered DOM fallback
-        ▼
-  IDE extracts ```edit path=...``` blocks  ──►  “Proposed changes” with a diff
-        │  you click Apply (per file or Apply all)
-        ▼
-  files on disk are created/updated  (old versions backed up to data/backups)
-```
+[![Version](https://img.shields.io/badge/version-0.2.1-4D6BFE?style=for-the-badge)](https://deepseek.com)
+[![Desktop](https://img.shields.io/badge/Desktop-Windows%2010%20%2F%2011%20x64-0078D6?style=for-the-badge&logo=windows11&logoColor=white)](#-desktop-app)
+[![Mobile](https://img.shields.io/badge/Mobile-Android%208.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#-mobile-app)
+[![Powered by DeepSeek](https://img.shields.io/badge/Powered%20by-DeepSeek-4D6BFE?style=for-the-badge)](#how-it-works)
 
-No DeepSeek API key, no official API, no browser extension needed. It drives the real DeepSeek Chat website through your own logged-in Chrome.
+**Chat with DeepSeek → review real diffs → apply changes to your files — safely, with backups.**
+
+</div>
 
 ---
 
-## Quick start
+## 📦 What's in this folder
 
-```sh
-npm install
-npm start
-```
+| App | File | Size | Platform |
+| :--- | :--- | ---: | :--- |
+| 🖥️ **Desktop** — installer | `DeepSeek-IDE-Setup-0.2.1.exe` | 118.5 MB | Windows 10 / 11 (x64) |
+| 🖥️ **Desktop** — portable | `DeepSeek-IDE-Portable-0.2.1.exe` | 107.6 MB | Windows 10 / 11 (x64) — no install needed |
+| 📱 **Mobile** | `DeepSeek-IDE-Mobile-0.2.1.apk` | 0.3 MB | Android 8.0+ (API 26+) |
 
-Then open **http://127.0.0.1:4173** in your browser.
+> The two desktop executables are the **same application**. Use **Setup** for a normal install, or **Portable** to run it straight from this folder or a USB stick.
 
-1. **Open a project** — type the full path of a folder (e.g. `C:\Users\you\projects\my-app`) and click *Open project*.
-2. **Click “Open DeepSeek in Chrome”** in the top bar. A real Chrome window opens on `chat.deepseek.com` using a dedicated profile (`%LOCALAPPDATA%\deepseek-ide\chrome-profile`).
-3. **Sign in once** in that Chrome window (email/password or Google). The login is remembered in that profile.
-4. Back in the IDE, click **“Recheck sign-in”** — the status dot turns green (“DeepSeek connected”).
-5. Click a file in the explorer (optional — it is sent as context), type your request in the chat box, press **Enter**.
+### ✨ New in 0.2.1 — DeepSeek reads your actual code
 
-DeepSeek replies in the Chrome window. When the reply finishes, the IDE extracts the edits and shows them under **Proposed changes** with a diff. Click **Apply** / **Apply all** — files are written, open editor tabs are refreshed, and overwritten files are backed up to `data/backups/<project-hash>/<timestamp>/…`.
-
-Use **New chat** in the top bar to start a fresh DeepSeek conversation.
+- **Full file contents, not just names.** Every message now carries the real contents of your project's text files. DeepSeek can answer questions about your code and write edits that fit it, instead of guessing from a file list.
+- **The open file is included too**, once, with up to 80,000 characters.
+- **Binary and oversized files are skipped**, and anything truncated is labelled right in the message.
+- **A clear context budget** keeps requests inside DeepSeek's window: up to 120 files and about 300,000 characters of code per message (including the open file).
+- **Mobile history stays lean.** Older chat turns keep only what you typed, so the latest message can carry the current code without resending stale copies.
 
 ---
 
-## How DeepSeek knows what to produce
+## 🧭 Pick your app
 
-Each message sent to DeepSeek is the user's prompt plus an appended block:
+| | 🖥️ Desktop | 📱 Mobile |
+| :--- | :--- | :--- |
+| **Connects to DeepSeek via** | `chat.deepseek.com` in your own signed-in Chrome — **no API key** | Official DeepSeek API — **your own API key** |
+| **Cost** | Whatever your DeepSeek web account already includes | Pay-as-you-go per DeepSeek API pricing |
+| **Runs on** | Windows 10 / 11 PC | Android 8.0+ phone or tablet |
+| **Your files** | Any folder on your PC, chosen with a native folder picker | A private workspace on the phone |
+| **Editor** | CodeMirror 6 with tabs, file explorer and diff preview | CodeMirror 6 with Files / Editor / Chat / Changes tabs and diff preview |
+| **Safety** | Nothing is written until you click **Apply**; overwritten files are backed up | Nothing is written until you tap **Apply**; overwritten files are backed up |
 
-- `[DeepSeek IDE context]` — project name, flat file list (first 120 files), and the currently open file (up to 24 KB, toggleable with the *Include the open file* checkbox).
-- `[DeepSeek IDE instructions]` — the output format. For every file to create/rewrite, DeepSeek writes the path on its own line and then a fenced block:
+**Why do they connect differently?** Android cannot run desktop Chrome with automation, so the desktop's "real browser, your own login" trick is impossible inside an APK. The mobile app is a standalone DeepSeek API client instead. Both apps share the same edit format, the same diff review, and the same "nothing changes until you approve it" rule.
 
-  ````markdown
-  **`src/hello.js`**
-  ```edit path=src/hello.js
-  console.log("hello");
-  ```
-  ````
+---
 
-The block must contain the **complete** file content. The parser (`src/edits.js`) is deliberately forgiving:
+## 🖥️ Desktop app
+
+### Quick start
+
+1. **Run** `DeepSeek-IDE-Setup-0.2.1.exe` (or `DeepSeek-IDE-Portable-0.2.1.exe`).
+   *Not code-signed → if Windows SmartScreen appears, choose **More info → Run anyway**.*
+2. **Pick your project folder** on the welcome screen with **Browse…** (or type its path).
+3. Click **Open DeepSeek in Chrome**. A real Chrome window opens on `chat.deepseek.com` using a dedicated profile — your everyday browser and its cookies are left untouched.
+4. **Sign in once** in that Chrome window. The login is remembered there. Back in the IDE, click **Recheck sign-in** — the dot turns green.
+5. Open a file in the explorer to pin it as the **open file**. The rest of your project's text files are sent automatically. Type your request in the chat box and press **Enter**.
+6. DeepSeek answers in the Chrome window. When the reply completes, the IDE extracts the proposed file edits and lists them under **Proposed changes** with a diff.
+7. Click **Apply** on one file or **Apply all**. Open tabs refresh automatically, and the previous versions are backed up.
+
+### Good to know
+
+- **Needs Chrome (or Edge)** installed. Closing the Chrome window is harmless — click **Open DeepSeek in Chrome** to reopen it.
+- **You sign in once.** The dedicated profile lives at `%LOCALAPPDATA%\deepseek-ide\chrome-profile`, outside OneDrive and outside your normal browser profile.
+- **Backups** go to `%APPDATA%\DeepSeek IDE\backups\<project-hash>\<timestamp>\`, along with the last-opened project state.
+- **Already signed in to DeepSeek in your normal Chrome?** That session is intentionally not reused — sign in once in the app's window and it will stay signed in.
+
+---
+
+## 📱 Mobile app
+
+### Quick start
+
+1. Copy `DeepSeek-IDE-Mobile-0.2.1.apk` to your phone and open it. When Android asks, allow **Install unknown apps** for the app you're opening it with. It installs over 0.2.0 with the same signing key, so your workspace, chat history and API key are kept.
+2. On first launch you get a small sample project (`README.md`, `src/hello.js`) in the app's private storage.
+3. Tap **⚙** and enter your **DeepSeek API key** from [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys). Optionally change the **model**, **Base URL** or **Thinking mode**, tap **Test connection** to verify the key and list available models, then **Save settings**.
+4. **Files** — browse, open, create (**＋ New file**) or delete files.<br>
+   **Editor** — syntax-highlighted editing with **Save**.<br>
+   **Chat** — describe a feature or fix. Replies stream in. The app sends the full contents of your workspace's text files; "Include open file" also pins the file currently open in the editor.<br>
+   **Changes** — every proposed file appears as a diff card. Tap **Apply** on one or **Apply all**.
+5. Overwritten files are backed up automatically, and deleting a file keeps a backup too. The last 20 backup sets are kept on the device.
+
+### Settings
+
+| Setting | Default | Notes |
+| :--- | :--- | :--- |
+| **API key** | – | Stored only in the app's private preferences |
+| **Model** | `deepseek-flash` | e.g. `deepseek-v4-pro` for the larger model |
+| **Base URL** | `https://api.deepseek.com` | Requests go to `<base>/chat/completions`; `/v1` and full URLs also work |
+| **Thinking mode** | Off | When on, the chat shows *Thinking…* while the model reasons |
+
+### Good to know
+
+- **Private workspace.** Files live in `/data/data/com.deepseek.ide.mobile/files/workspace` and backups in `.../files/backups/`. Other apps can't browse it, and **uninstalling removes the workspace, backups, chat history and API key** — copy anything you need out first.
+- **Remembered across restarts.** Chat history (the last 12 turns are sent back, with older turns as your text only so the newest message can carry the current code) and pending proposed changes survive relaunching.
+- **Readable errors.** Expired key (401), insufficient balance (402), rate limits (429) and network problems are shown as clear messages instead of raw errors.
+- **Self-signed APK.** It is signed with a local self-signed key rather than distributed through the Play Store, so Android will ask you to confirm installing an app from outside the store.
+
+---
+
+## How it works
+
+### Desktop — real browser, your own account
+
+```mermaid
+flowchart LR
+    U["You"] -->|"prompt + open file"| IDE["DeepSeek IDE"]
+    IDE -->|"types the message"| CH["Real Chrome window"]
+    CH <--> DS["chat.deepseek.com"]
+    CH -->|"reply"| IDE
+    IDE --> DIFF["Diff preview"]
+    DIFF -->|"you click Apply"| FILES["Your project folder"]
+    FILES -.->|"backup before write"| BAK["Backups"]
+```
+
+The IDE rebuilds each request as your prompt plus the full contents of the project's text files, the open file and the edit-format instructions, then types it into the normal chat page like a person would. DeepSeek's reply is recovered as raw markdown using three independent methods:
+
+| Priority | Method | When it's used |
+| :---: | :--- | :--- |
+| 1 | **Stream capture** — listens to the response powering the page and reassembles the reply text | Default on `chat.deepseek.com` |
+| 2 | **Copy button / clipboard** | If the stream isn't available |
+| 3 | **Rendered page rebuild** — walks the displayed answer and turns code blocks back into fenced blocks | Last resort |
+
+### Mobile — official API, streaming
+
+```mermaid
+flowchart LR
+    U["You"] -->|"chat message"| IDE["DeepSeek IDE Mobile"]
+    IDE -->|"HTTPS + API key, SSE stream"| API["api.deepseek.com"]
+    API -->|"streamed reply"| IDE
+    IDE --> DIFF["Diff preview"]
+    DIFF -->|"you tap Apply"| WS["Private workspace"]
+    WS -.->|"backup before write"| BAK["On-device backups"]
+```
+
+### The edit format
+
+For every file it wants to create or rewrite, DeepSeek writes the path in bold backticks followed by a fenced block containing the **complete** file content:
+
+````markdown
+**`src/hello.js`**
+```edit path=src/hello.js
+export function greet(name) {
+  return `Hello, ${name}!`;
+}
+```
+````
+
+The parser is deliberately forgiving:
 
 - accepts `edit path=src/a.js`, `edit path="src/a.js"`, `edit:src/a.js`, `edit src/a.js`, or just a path as the info string;
-- if the web UI's code-block renderer loses the info string, it recovers the path from the bold/backticked line directly above the fence (this is what makes the DOM fallback work);
+- if the renderer drops the info string, it recovers the path from the bold/backticked line directly above the fence;
 - plain code snippets in prose are ignored;
-- unsafe paths (`..`, absolute paths, drive letters) and duplicates are rejected/normalised.
+- unsafe paths (`..`, absolute paths, drive letters) are rejected, and duplicate edits are normalised.
 
-Nothing is written until you click Apply. `src/project.js` resolves every path inside the project root, rejects symlink escapes and binary/large files, and keeps a backup of every overwritten file.
-
----
-
-## Reading DeepSeek's reply reliably
-
-DeepSeek's website is a closed React app, so the reply text is recovered using three independent methods (in this order):
-
-| Method | What it does | Used when |
-| --- | --- | --- |
-| **SSE sniff** | Playwright listens for the response of `POST /api/v0/chat/completion` (the stream that powers the page) and reassembles the `RESPONSE` fragments on the server side, ignoring `THINK` fragments. This yields the exact markdown including code fences and info strings. | Default on chat.deepseek.com and on the local mock |
-| **Clipboard** | Hovers the last answer, clicks its copy button, and reads the clipboard (browser API, then PowerShell `Get-Clipboard` on Windows). Raw markdown again. | If the SSE body is unavailable |
-| **DOM rebuild** | Walks the rendered `.ds-markdown` element and turns every `<pre>` block back into a fenced block, using the code-block banner / `language-…` class for the info string. | Last resort |
-
-The wait loop also detects completion independently of DOM text: it tracks the in-flight completion request and falls back to “DOM text stable for 2.5 s and no stop button” if the network request isn't seen. While waiting, the IDE shows a live text preview (polled from the DOM).
-
-### Why headed Chrome and not headless?
-
-Observed during testing: `chat.deepseek.com` returns **403 Request blocked** (CloudFront) to headless Chrome, while a normal headed Chrome window loads the sign-in page and works. The app therefore always launches headed Chrome. The `CHROME_HEADLESS=1` flag exists only for the local mock tests.
+If DeepSeek doesn't follow the format, you'll see **"No file changes were found in this reply"** — just ask it to use `edit path=` blocks.
 
 ---
 
-## Already signed in to Chrome with your normal profile?
+## 🗂️ Where your data lives
 
-Two options:
-
-1. **Just sign in once in the app's Chrome window** (recommended). It uses its own profile, so it never touches your everyday browser or cookies.
-2. **Attach to a Chrome you start yourself.** Close any existing Chrome debug instance, then start Chrome with a separate profile and a debugging port:
-
-   ```powershell
-   & "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9333 --user-data-dir="$env:LOCALAPPDATA\deepseek-ide\chrome-profile"
-   ```
-
-   (Chrome 136+ ignores `--remote-debugging-port` for the default profile, so a non-default `--user-data-dir` is required.) Sign in in that window, then start the IDE with `DEEPSEEK_CDP_URL=http://127.0.0.1:9333 npm start`. The IDE will attach over CDP and never close your Chrome.
+| What | Desktop | Mobile |
+| :--- | :--- | :--- |
+| Project files | The folder you chose | `/data/data/com.deepseek.ide.mobile/files/workspace` |
+| Backups | `%APPDATA%\DeepSeek IDE\backups\<project-hash>\<timestamp>\` | `.../files/backups/<timestamp>/` (last 20 kept) |
+| Settings / login | Dedicated Chrome profile at `%LOCALAPPDATA%\deepseek-ide\chrome-profile` | App-private preferences (API key, model, Base URL, thinking) |
+| Chat history | Held in the IDE window | Stored on the device |
 
 ---
 
-## GitHub as a bridge?
+## 🩺 Troubleshooting
 
-GitHub is **not needed** to connect your project to DeepSeek, and on its own it can't do what you want:
-
-- DeepSeek Chat has **no GitHub integration** — it cannot read a private repo, and it cannot push commits for you. It can only return text.
-- Making a repo public so DeepSeek's web search can see it leaks your code and still doesn't give it structured, whole-repo context.
-- The IDE already gives DeepSeek the context that matters (file list + open file) privately and directly, and writes the results back locally.
-
-GitHub is still useful as an **optional safety/versioning layer**, e.g. a future “Commit & push to a `deepseek/…` branch” button after applying changes, so every AI edit is reviewable as a PR / revertable with git. That's a natural next step, not part of the core loop. (Git is installed on this machine, so it can be added with `git add/commit/push` calls in a new endpoint.)
-
----
-
-## Configuration (environment variables)
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `PORT` | `4173` | IDE web UI port (bound to `127.0.0.1`) |
-| `DEEPSEEK_CDP_PORT` | `9333` | Debugging port for the app-owned Chrome |
-| `DEEPSEEK_CDP_URL` | – | Attach to an existing Chrome at this CDP URL instead of launching one |
-| `CHROME_PATH` | auto-detected Chrome/Edge | Browser executable |
-| `CHROME_PROFILE_DIR` | `%LOCALAPPDATA%\deepseek-ide\chrome-profile` | Dedicated Chrome profile (kept outside OneDrive on purpose) |
-| `APP_DATA_DIR` | `./data` | Backups + last-opened project state |
-| `DEEPSEEK_URL` | `https://chat.deepseek.com/` | Override chat page (used by the local mock) |
-| `CHAT_TIMEOUT_MS` | `600000` | Max wait for a reply |
-| `CHROME_HEADLESS` | off | Only for mock tests — real DeepSeek blocks headless |
+| Symptom | Fix |
+| :--- | :--- |
+| Windows shows "Windows protected your PC" | Click **More info → Run anyway** (the desktop apps are not code-signed) |
+| Desktop sign-in dot stays red | Click **Open DeepSeek in Chrome**, finish signing in, then **Recheck sign-in** |
+| Desktop chat window was closed | Click **Open DeepSeek in Chrome** again — your login is still there |
+| "No file changes were found in this reply" | The reply had no `edit path=` blocks; ask DeepSeek to rewrite the files using the format |
+| Mobile can't install the APK | Allow **Install unknown apps** for the file manager/browser you're opening it with |
+| Mobile says invalid API key | Re-enter the key in **⚙** and tap **Test connection** |
+| Mobile shows balance / rate-limit errors | Check your balance and limits on the DeepSeek platform, then retry |
+| Mobile can't connect | Check internet access and the **Base URL** in **⚙** (default `https://api.deepseek.com`) |
+| Mobile files disappeared after reinstall | The workspace is app-private; uninstalling or clearing app data removes it |
 
 ---
 
-## Tests & troubleshooting commands
+## 🔐 Package integrity
 
-```sh
-npm test            # unit tests: edit parsing, SSE parsing, prompt building (12 tests)
-npm run test:e2e    # full bridge against local mock DeepSeek page in headless Chrome
-npm run smoke:ui    # boots the UI in headless Chrome, opens a project, edits+saves, screenshots
-npm run smoke:real  # opens real chat.deepseek.com in headed Chrome, reports status, saves screenshot
-```
+These are the ready-to-use 0.2.1 packages. Each desktop package is self-contained, and the APK needs no build tools.
 
-If DeepSeek redesigns its page and the IDE stops finding the chat box or the answer, update the selector lists at the top of `src/deepseek.js`:
+| File | Size | SHA-256 |
+| :--- | ---: | :--- |
+| `DeepSeek-IDE-Setup-0.2.1.exe` | 118.46 MB | `EE6263CCAB7B1F1B26FE0E7E6D6C9D4B74776F6C5A041588F3856B6892DCABDF` |
+| `DeepSeek-IDE-Portable-0.2.1.exe` | 107.63 MB | `CA5E555BD7F6A9E5C86A027C8A74665033A8B62CF6D656667E36D24C84182838` |
+| `DeepSeek-IDE-Mobile-0.2.1.apk` | 0.29 MB | `08DAD90A867D6D79BC6BEE862F0D41E1ADF34865477CC28F634BF00FB4AA0C58` |
 
-- `INPUT_SELECTORS` — the message box (`textarea#chat-input` currently)
-- `SEND_SELECTORS` — the send button fallback
-- `ANSWER_SELECTOR` — assistant markdown blocks (`.ds-markdown` currently); reasoning lives in `.ds-think-content` and is excluded
-
-Other things to know:
-
-- **It's a website automation, so it inherits website behaviour**: rate limits, “DeepThink”/search toggles, login challenges and UI changes all apply. Using your own account through the normal UI is the same traffic a person would generate, but automated access may still be restricted by DeepSeek's terms — use it for your own projects and at a normal pace.
-- **Background use**: the IDE needs the server (`npm start`) and Chrome running. Closing the Chrome window just means clicking “Open DeepSeek in Chrome” again; the sign-in persists in the profile.
-- **Server exits**: Ctrl+C in the terminal closes the Chrome the IDE launched (not an externally attached Chrome).
-- **When DeepSeek ignores the format**: you'll see “No file changes were found in this reply.” The reply text is still shown; just ask again or tell it to use the `edit path=` block format.
-- **No auto-apply by design**: you always see a diff first.
+On Windows, verify a download with `Get-FileHash <file> -Algorithm SHA256`; on Linux/macOS use `sha256sum <file>`.
 
 ---
 
-## Project layout
+## ⚠️ Good to know & limitations
 
-```
-server.js                 Express server: REST API + chat SSE relay + mock completion endpoint
-src/
-  config.js               paths, ports, env vars
-  project.js              project root, safe paths, tree, read/write, backups, apply
-  edits.js                edit protocol: prompt builder, parser, path normalisation
-  deepseek.js             Chrome launch/CDP, Playwright page driver, reply extraction
-  deepseek-sse.js         parser for chat.deepseek.com's completion SSE stream
-  mock.js                 scripted replies for the local mock page
-client/main.js            UI: CodeMirror editor, explorer, chat, pending diffs (bundled by esbuild)
-public/                   index.html, styles.css, generated bundles
-mock/                     local mock DeepSeek page (tests only)
-scripts/                  build.js, ui-smoke.js, smoke-real.js
-test/                     edits.test.js (unit), e2e-mock.js (end-to-end bridge test)
-data/                     runtime: state.json, backups/, smoke screenshots (gitignored)
-```
+- **Desktop is website automation.** Use it for your own projects at a normal pace; rate limits, login challenges, feature toggles and DeepSeek UI changes apply, and automated access may be restricted by DeepSeek's terms.
+- **Mobile is API-based.** You need an API key with available balance; usage is billed by DeepSeek according to API pricing. The app never automates the website.
+- **No auto-apply, by design.** Both apps always show a diff first and back up files before overwriting or deleting them.
+- **Mobile workspace is private.** There is no folder picker or sync to the phone's shared storage — files stay inside the app.
+- **Verification.** Both apps were checked end-to-end against local mock DeepSeek servers (the packaged desktop app on Windows, and the APK on an Android 15 emulator). Live calls with a personal DeepSeek account or API key were not run for you — sign in (desktop) or enter your key (mobile) to go live.
+
+---
+
+<div align="center">
+
+**DeepSeek IDE · v0.2.1**
+
+*Built for people who'd rather review a diff than copy-paste code from a chat window.*
+
+</div>

@@ -156,11 +156,27 @@ export function filesForPrompt(tree, limit = 120) {
   return shown.join('\n') + (files.length > shown.length ? `\n... (${files.length - shown.length} more files)` : '');
 }
 
+/** Max characters of the open-in-editor file sent separately (same as one file in the contents block). */
+export const ACTIVE_FILE_MAX_CHARS = 80000;
+/** Total characters of project file contents sent with one message. */
+export const PROMPT_FILES_TOTAL_CHARS = 300000;
+
+/** A backtick fence that cannot be closed early by backticks inside the content. */
+function codeFence(content) {
+  const runs = String(content || '').match(/`+/g) || [];
+  const longest = runs.reduce((m, r) => Math.max(m, r.length), 0);
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
 /**
  * Build the message that is actually typed into DeepSeek Chat: the user's
  * request plus project context plus the output-format instructions.
+ *
+ * `files` is an optional list of `{ path, content, truncated? }` with the full
+ * text of project files so the cloud model can read the actual code, not just
+ * the file names.
  */
-export function buildIdePrompt({ userMessage, projectName, active, tree, includeContext = true }) {
+export function buildIdePrompt({ userMessage, projectName, active, tree, files, includeContext = true }) {
   const parts = [String(userMessage || '').trim()];
   const ctx = [];
   if (includeContext && projectName) ctx.push(`Project: ${projectName}`);
@@ -170,7 +186,7 @@ export function buildIdePrompt({ userMessage, projectName, active, tree, include
   if (active && active.path) {
     if (typeof active.content === 'string') {
       const lang = languageForPath(active.path);
-      const MAX = 24000;
+      const MAX = ACTIVE_FILE_MAX_CHARS;
       const truncated = active.content.length > MAX;
       const body = truncated ? active.content.slice(0, MAX) + '\n... (truncated)' : active.content;
       ctx.push(`Open in editor: ${active.path}\n\`\`\`${lang}\n${body.replace(/\n$/, '')}\n\`\`\``);
@@ -178,11 +194,27 @@ export function buildIdePrompt({ userMessage, projectName, active, tree, include
       ctx.push(`Open in editor: ${active.path}`);
     }
   }
+  if (includeContext && Array.isArray(files) && files.length) {
+    const blocks = files.map((f) => {
+      const lang = languageForPath(f.path);
+      const fence = codeFence(f.content);
+      const raw = String(f.content ?? '');
+      const body = raw.endsWith('\n') ? raw.slice(0, -1) : raw;
+      const cut = f.truncated ? ' (truncated — file is too large to include in full)' : '';
+      return `### ${f.path}${cut}\n${fence}${lang}\n${body}\n${fence}`;
+    });
+    ctx.push(
+      `Project files (full contents of ${files.length} text files — this is the current code):\n\n` +
+      blocks.join('\n\n')
+    );
+  }
   if (ctx.length) parts.push('', '---', '[DeepSeek IDE context]', ctx.join('\n\n'));
   parts.push(
     '',
     '[DeepSeek IDE instructions]',
     'You are pair-programming on my local project. I will automatically write the file blocks below into my project after reviewing them. After this message I will stop seeing this instruction block, but keep following it for the rest of our conversation.',
+    '',
+    'The [DeepSeek IDE context] block above contains the project file list and the actual contents of the project files (binary files and very large files may be skipped or truncated; the open-in-editor file may be truncated to 80000 characters). Use those contents as the real, current source code: base your answers and your edits on them instead of guessing from file names, and do not say you cannot see the files unless a file is not listed in the context at all.',
     '',
     'When you create or change files:',
     '1. Write the relative file path on its own line in bold backticks, e.g. **`src/hello.js`**.',

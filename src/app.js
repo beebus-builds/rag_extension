@@ -3,7 +3,10 @@ import path from 'node:path';
 import { APP_DIR, CHAT_URL } from './config.js';
 import * as project from './project.js';
 import * as ds from './deepseek.js';
-import { buildIdePrompt, parseEdits, normalizeRelPath } from './edits.js';
+import {
+  buildIdePrompt, parseEdits, normalizeRelPath,
+  ACTIVE_FILE_MAX_CHARS, PROMPT_FILES_TOTAL_CHARS,
+} from './edits.js';
 import { mockReplyFor } from './mock.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -119,14 +122,32 @@ export function createApp() {
         }
         active = { path: rel, content };
       }
+      // Give the cloud model the actual file contents, not just the file names.
+      // The open file is already included separately (up to 24k chars), so it is
+      // left out here to avoid sending it twice.
+      const activeChars = active && typeof active.content === 'string'
+        ? Math.min(active.content.length, ACTIVE_FILE_MAX_CHARS)
+        : 0;
+      const fileContents = await project.collectPromptFiles({
+        exclude: active && typeof active.content === 'string' ? [active.path] : [],
+        // Keep the whole code payload (open file + project files) within one total budget.
+        totalChars: Math.max(0, PROMPT_FILES_TOTAL_CHARS - activeChars),
+      });
       const prompt = buildIdePrompt({
         userMessage: text,
         projectName: path.basename(root),
         active,
         tree: project.getTree(),
+        files: fileContents.files,
       });
 
-      send({ type: 'status', text: 'Sending to DeepSeek…' });
+      const kb = Math.max(1, Math.round(fileContents.totalChars / 1024));
+      send({
+        type: 'status',
+        text: fileContents.files.length
+          ? `Sending ${fileContents.files.length} project files (${kb} KB of code) to DeepSeek…`
+          : 'Sending to DeepSeek…',
+      });
       let lastDelta = 0;
       const result = await ds.sendMessage({
         prompt,

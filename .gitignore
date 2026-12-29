@@ -4,3 +4,5 @@ public/bundle.js
 public/mock-bundle.js
 release/
 *.log
+DeepSeek-IDE-*.exe
+DeepSeek-IDE-*.apk

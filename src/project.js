@@ -127,6 +127,60 @@ export function getTree(force = false) {
   return cachedTree;
 }
 
+function flattenFiles(tree) {
+  const out = [];
+  (function walk(nodes) {
+    for (const n of nodes || []) {
+      if (n.type === 'file') out.push(n.path);
+      else if (n.children) walk(n.children);
+    }
+  })(tree);
+  return out;
+}
+
+/**
+ * Read the text contents of the project's files so the cloud model can actually
+ * see the code (not just the file names). Binary files and files bigger than the
+ * editor limit are skipped; large text files are truncated and the total size is
+ * capped so the message stays inside the model's context window.
+ * @returns {Promise<{files: {path: string, content: string, truncated: boolean}[], skipped: {path: string, reason: string}[], truncated: string[], totalChars: number}>}
+ */
+export async function collectPromptFiles({
+  exclude = [],
+  perFileChars = 80000,
+  totalChars = 300000,
+  maxFiles = 120,
+} = {}) {
+  if (!projectRoot) return { files: [], skipped: [], truncated: [], totalChars: 0 };
+  const skipSet = new Set((exclude || []).filter(Boolean));
+  const paths = flattenFiles(getTree())
+    .filter((p) => !skipSet.has(p))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  const files = [];
+  const skipped = [];
+  const truncated = [];
+  let used = 0;
+  for (const p of paths) {
+    if (files.length >= maxFiles) { skipped.push({ path: p, reason: 'too many files' }); continue; }
+    if (used >= totalChars) { skipped.push({ path: p, reason: 'context limit' }); continue; }
+    let file;
+    try {
+      file = await readFile(p);
+    } catch (e) {
+      skipped.push({ path: p, reason: e?.message || 'unreadable' });
+      continue;
+    }
+    let content = file.content;
+    let cut = false;
+    const cap = Math.min(perFileChars, totalChars - used);
+    if (content.length > cap) { content = content.slice(0, cap); cut = true; }
+    used += content.length;
+    files.push({ path: p, content, truncated: cut });
+    if (cut) truncated.push(p);
+  }
+  return { files, skipped, truncated, totalChars: used };
+}
+
 function isProbablyBinary(buf) {
   const n = Math.min(buf.length, 8000);
   for (let i = 0; i < n; i++) if (buf[i] === 0) return true;
