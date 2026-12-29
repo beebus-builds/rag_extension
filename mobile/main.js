@@ -19,6 +19,7 @@ import { markdown } from '@codemirror/lang-markdown';
 import { python } from '@codemirror/lang-python';
 import { diffLines } from 'diff';
 import { parseEdits, buildIdePrompt, normalizeRelPath } from '../src/edits.js';
+import { PROVIDERS } from '../src/providerPresets.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '')
@@ -31,22 +32,40 @@ const MAX_HISTORY_TURNS = 12;
 const MAX_MESSAGES_SAVED = 60;
 const DIFF_ROW_LIMIT = 300;
 
+// Shared provider presets with the desktop app (Chrome automation isn't available on mobile).
+const MOBILE_PROVIDERS = PROVIDERS.filter((p) => p.mode !== 'web');
+const PROVIDER_MAP = new Map(MOBILE_PROVIDERS.map((p) => [p.id, p]));
+const DEFAULT_PROVIDER_ID = 'deepseek-api';
+
+function defaultSettings() {
+  return {
+    provider: DEFAULT_PROVIDER_ID,
+    keys: {},
+    models: {},
+    customBaseUrl: '',
+    thinking: false,
+    version: '0.2.1',
+  };
+}
+
 const S = {
-  settings: { apiKey: '', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', thinking: false, defaultBaseUrl: 'https://api.deepseek.com', defaultModel: 'deepseek-flash' },
+  settings: defaultSettings(),
   tree: [],
   buffers: new Map(),      // path -> { path, saved: string|null, content, dirty, isNew, state }
   activePath: null,
   pending: [],             // { id, path, content, oldContent, exists }
   expandedDiffs: new Set(),
-  messages: [],            // { role, text, prompt?, code?, editsCount? }
+  messages: [],            // { role, text, prompt?, reasoning?, editsCount? }
   busy: false,
   streamText: '',
+  streamReasoning: '',
   streamStatus: '',
   requestId: 0,
   lastStreamRender: 0,
   tab: 'files',
   nextEditId: 1,
   testRequestId: 0,
+  testProviderId: '',
   promptResolve: null,
   confirmResolve: null,
 };
@@ -490,7 +509,10 @@ function renderChat() {
     } else if (msg.role === 'assistant') {
       const meta = [];
       if (msg.editsCount) meta.push(`${msg.editsCount} change${msg.editsCount === 1 ? '' : 's'} proposed`);
-      html += `<div class="msg assistant"><div class="msg-role">DeepSeek</div><div class="msg-body">${renderAssistantBody(msg.text || '')}</div>`
+      const reasoning = msg.reasoning
+        ? `<details class="reasoning"><summary>Reasoning (${msg.reasoning.length.toLocaleString()} chars)</summary><div class="msg-thinking">${esc(msg.reasoning)}</div></details>`
+        : '';
+      html += `<div class="msg assistant"><div class="msg-role">Assistant</div>${reasoning}<div class="msg-body">${renderAssistantBody(msg.text || '')}</div>`
         + (meta.length ? `<div class="msg-meta">${esc(meta.join(' · '))}</div>` : '') + '</div>';
     } else if (msg.role === 'error') {
       html += `<div class="msg error"><div class="msg-role">Error${msg.code ? ' · ' + esc(msg.code) : ''}</div><div class="msg-body">${esc(msg.text)}</div></div>`;
@@ -499,8 +521,9 @@ function renderChat() {
     }
   }
   if (S.busy) {
-    html += `<div class="msg assistant streaming"><div class="msg-role">DeepSeek <span class="pulse"></span></div>`
+    html += `<div class="msg assistant streaming"><div class="msg-role">Assistant <span class="pulse"></span></div>`
       + `<div class="msg-status">${esc(S.streamStatus || 'Working…')}</div>`
+      + (S.streamReasoning ? `<details class="reasoning" open><summary>Reasoning…</summary><div class="msg-thinking">${esc(S.streamReasoning.slice(-2000))}</div></details>` : '')
       + (S.streamText ? `<div class="msg-body stream-preview">${esc(S.streamText.slice(-1800)).replace(/\n/g, '<br>')}</div>` : '')
       + '</div>';
   }
@@ -528,6 +551,14 @@ window.__nativeChatEvent = function handleNativeChatEvent(ev) {
   if (ev.type === 'thinking') {
     S.streamStatus = 'Thinking…';
     updateComposer();
+  } else if (ev.type === 'reasoning') {
+    S.streamReasoning = ev.text || '';
+    if (S.streamStatus !== 'Thinking…') { S.streamStatus = 'Thinking…'; updateComposer(); }
+    const now = Date.now();
+    if (now - S.lastStreamRender > 350) {
+      S.lastStreamRender = now;
+      renderChat();
+    }
   } else if (ev.type === 'delta') {
     S.streamText = ev.text || '';
     if (S.streamText) S.streamTextHadOutput = true;
@@ -538,10 +569,11 @@ window.__nativeChatEvent = function handleNativeChatEvent(ev) {
       renderChat();
     }
   } else if (ev.type === 'done') {
-    finishAssistant(ev.reply || '', ev.finishReason || null);
+    finishAssistant(ev.reply || '', ev.finishReason || null, ev.reasoning || '');
   } else if (ev.type === 'error') {
     S.busy = false;
     S.streamText = '';
+    S.streamReasoning = '';
     S.streamStatus = '';
     if (ev.code === 'CANCELLED') {
       S.messages.push({ role: 'note', text: S.streamTextHadOutput ? 'Stopped. Partial reply discarded.' : 'Stopped.' });
@@ -555,10 +587,12 @@ window.__nativeChatEvent = function handleNativeChatEvent(ev) {
   }
 };
 
-function finishAssistant(reply, finishReason) {
+function finishAssistant(reply, finishReason, reasoning) {
   const raw = String(reply || '');
+  const reason = String(reasoning || '').trim();
   S.busy = false;
   S.streamText = '';
+  S.streamReasoning = '';
   S.streamStatus = '';
   S.streamTextHadOutput = false;
 
@@ -581,7 +615,7 @@ function finishAssistant(reply, finishReason) {
     applied.push(ed.path);
   }
   if (raw) {
-    S.messages.push({ role: 'assistant', text: raw, editsCount: edits.length });
+    S.messages.push({ role: 'assistant', text: raw, reasoning: reason, editsCount: edits.length });
   }
   if (edits.length) {
     S.messages.push({ role: 'note', text: `${edits.length} file change${edits.length === 1 ? '' : 's'} proposed: ${applied.join(', ')}. Open Changes to review and apply.` });
@@ -631,8 +665,21 @@ function sendChat() {
   const input = $('chat-input');
   const text = input.value.trim();
   if (!text) return;
-  if (!S.settings.apiKey) {
-    toast('Add your DeepSeek API key in Settings first', true);
+  const provider = activeProvider();
+  const requiresKey = provider.requiresKey !== false && !provider.keyless;
+  if (requiresKey && !providerKey(provider)) {
+    toast(`Add your ${provider.name} API key in Settings first`, true);
+    openSettings();
+    return;
+  }
+  const baseUrl = providerBase(provider);
+  if (!baseUrl) {
+    toast(`Enter the ${provider.name} base URL in Settings first`, true);
+    openSettings();
+    return;
+  }
+  if (!providerModel(provider)) {
+    toast(`Choose a model for ${provider.name} in Settings first`, true);
     openSettings();
     return;
   }
@@ -650,12 +697,14 @@ function sendChat() {
 
   const history = buildHistory();
   history.push({ role: 'user', content: prompt });
+  const config = chatConfigFor(provider);
 
   S.messages.push({ role: 'user', text, prompt });
   S.requestId = ++requestSeq;
   S.busy = true;
   S.streamText = '';
-  S.streamStatus = 'Sending to DeepSeek…';
+  S.streamReasoning = '';
+  S.streamStatus = `Sending to ${provider.name}…`;
   S.streamTextHadOutput = false;
   S.lastStreamRender = 0;
   input.value = '';
@@ -667,7 +716,7 @@ function sendChat() {
 
   try {
     if (!bridgeAvailable()) throw new Error('Native bridge unavailable');
-    N.sendChat(S.requestId, JSON.stringify(history));
+    N.sendChat(S.requestId, JSON.stringify(history), JSON.stringify(config));
   } catch (e) {
     S.busy = false;
     S.streamStatus = '';
@@ -825,64 +874,233 @@ function discardIds(ids) {
 
 /* ------------------------------ settings ------------------------------ */
 
-function updateModelChip() {
-  $('model-chip').textContent = S.settings.model || 'deepseek-flash';
+function normalizeSettings(raw) {
+  const out = defaultSettings();
+  if (!raw || typeof raw !== 'object') return out;
+  if (typeof raw.provider === 'string' && PROVIDER_MAP.has(raw.provider)) out.provider = raw.provider;
+  if (raw.keys && typeof raw.keys === 'object') {
+    for (const [id, v] of Object.entries(raw.keys)) {
+      if (PROVIDER_MAP.has(id) && typeof v === 'string' && v.trim()) out.keys[id] = v.trim();
+    }
+  }
+  if (raw.models && typeof raw.models === 'object') {
+    for (const [id, v] of Object.entries(raw.models)) {
+      if (PROVIDER_MAP.has(id) && typeof v === 'string' && v.trim()) out.models[id] = v.trim();
+    }
+  }
+  if (typeof raw.customBaseUrl === 'string') out.customBaseUrl = raw.customBaseUrl.trim().replace(/\/+$/, '');
+  out.thinking = !!raw.thinking;
+  if (typeof raw.version === 'string') out.version = raw.version;
+  return out;
 }
 
-function basePreview(base) {
-  let b = String(base || '').trim() || 'https://api.deepseek.com';
-  b = b.replace(/\/+$/, '');
-  if (b.endsWith('/chat/completions')) return b;
-  return b + '/chat/completions';
+function activeProvider() {
+  return PROVIDER_MAP.get(S.settings.provider) || MOBILE_PROVIDERS[0];
+}
+function providerModel(p) {
+  return S.settings.models[p.id] || p.defaultModel || (p.models && p.models[0]) || '';
+}
+function providerKey(p) {
+  return S.settings.keys[p.id] || '';
+}
+function providerBase(p) {
+  return p.customBase ? (S.settings.customBaseUrl || '') : (p.baseUrl || '');
+}
+function providerRequiresKey(p) {
+  return p.requiresKey !== false && !p.keyless;
+}
+function chatConfigFor(p) {
+  return {
+    providerId: p.id,
+    name: p.name,
+    mode: p.mode,
+    baseUrl: providerBase(p),
+    apiKey: providerKey(p),
+    model: providerModel(p),
+    thinking: !!S.settings.thinking,
+    requiresKey: providerRequiresKey(p),
+  };
+}
+
+function updateModelChip() {
+  const p = activeProvider();
+  const model = providerModel(p);
+  $('model-chip').textContent = model || p.name;
+}
+
+function basePreview(base, mode) {
+  const b = String(base || '').trim().replace(/\/+$/, '');
+  if (!b) return mode === 'anthropic' ? '…/messages' : '…/chat/completions';
+  if (b.endsWith('/chat/completions') || b.endsWith('/messages') || b.endsWith('/models')) return b;
+  return b + (mode === 'anthropic' ? '/messages' : '/chat/completions');
+}
+
+/* ----- settings modal draft (per-provider keys/models, custom base) ----- */
+
+let settingsDraft = null;
+let refreshedModels = new Map(); // providerId -> string[]
+
+function buildProviderSelect() {
+  const sel = $('set-provider');
+  const groups = [...new Set(MOBILE_PROVIDERS.map((p) => p.group || 'API providers'))];
+  let html = '';
+  for (const g of groups) {
+    html += `<optgroup label="${esc(g)}">`;
+    for (const p of MOBILE_PROVIDERS.filter((x) => (x.group || 'API providers') === g)) {
+      html += `<option value="${esc(p.id)}">${esc(p.name)}</option>`;
+    }
+    html += '</optgroup>';
+  }
+  sel.innerHTML = html;
+}
+
+function draftProvider() {
+  return (settingsDraft && PROVIDER_MAP.get(settingsDraft.provider)) || MOBILE_PROVIDERS[0];
+}
+
+function syncDraftFromForm() {
+  if (!settingsDraft) return;
+  const p = draftProvider();
+  const key = $('set-key').value.trim();
+  const model = $('set-model').value.trim();
+  if (key) settingsDraft.keys[p.id] = key; else delete settingsDraft.keys[p.id];
+  if (model) settingsDraft.models[p.id] = model; else delete settingsDraft.models[p.id];
+  if (p.customBase) settingsDraft.customBaseUrl = $('set-base').value.trim().replace(/\/+$/, '');
+  settingsDraft.thinking = $('set-thinking').checked;
+}
+
+function renderModelDatalist(p) {
+  const extra = refreshedModels.get(p.id) || [];
+  const merged = [...new Set([
+    ...(p.models || []),
+    ...extra,
+    ...(settingsDraft && settingsDraft.models[p.id] ? [settingsDraft.models[p.id]] : []),
+  ])];
+  $('model-list').innerHTML = merged.map((m) => `<option value="${esc(m)}"></option>`).join('');
+}
+
+function loadProviderForm() {
+  const p = draftProvider();
+  $('set-provider').value = p.id;
+  $('set-key').value = settingsDraft.keys[p.id] || '';
+  $('set-key').type = 'password';
+  $('btn-toggle-key').textContent = 'Show';
+  $('set-model').value = settingsDraft.models[p.id] || p.defaultModel || (p.models && p.models[0]) || '';
+  $('set-model').placeholder = p.defaultModel || (p.models && p.models[0]) || 'model id';
+  const base = p.customBase ? (settingsDraft.customBaseUrl || p.baseUrl || '') : (p.baseUrl || '');
+  $('set-base').value = base;
+  $('set-base').readOnly = !p.customBase;
+  $('set-base').classList.toggle('readonly', !p.customBase);
+  $('set-base').placeholder = p.customBase ? 'http://192.168.1.10:11434/v1' : (p.baseUrl || '');
+  $('set-base-preview').textContent = basePreview(base, p.mode);
+  const requiresKey = providerRequiresKey(p);
+  $('set-key').placeholder = requiresKey ? 'Paste your API key' : 'Optional for local servers';
+  $('set-key-help').textContent = requiresKey
+    ? `Stored only on this device and sent only to ${p.name}.`
+    : 'Optional — leave blank for local servers such as Ollama or LM Studio.';
+  const link = $('set-key-link');
+  if (p.keyUrl) { link.href = p.keyUrl; link.hidden = false; } else { link.hidden = true; link.removeAttribute('href'); }
+  $('set-provider-note').textContent = p.note || p.tagline || '';
+  const showThinking = p.id === 'deepseek-api' || p.mode === 'anthropic' || p.id === 'custom';
+  $('set-thinking-row').hidden = !showThinking;
+  $('set-thinking').checked = !!settingsDraft.thinking;
+  $('set-thinking-help').textContent = p.mode === 'anthropic'
+    ? 'Ask Claude to stream extended thinking before the answer (supported models only).'
+    : p.id === 'deepseek-api'
+      ? 'Let DeepSeek reason before answering. Slower, better for tricky code.'
+      : 'Sent as DeepSeek-style thinking; other servers simply ignore it.';
+  renderModelDatalist(p);
 }
 
 function openSettings() {
-  $('set-key').value = S.settings.apiKey || '';
-  $('set-key').type = 'password';
-  $('btn-toggle-key').textContent = 'Show';
-  $('set-model').value = S.settings.model || 'deepseek-flash';
-  $('set-base').value = S.settings.baseUrl || 'https://api.deepseek.com';
-  $('set-thinking').checked = !!S.settings.thinking;
-  $('app-version').textContent = 'v' + (S.settings.version || '0.2.0');
+  settingsDraft = {
+    provider: S.settings.provider,
+    keys: { ...S.settings.keys },
+    models: { ...S.settings.models },
+    customBaseUrl: S.settings.customBaseUrl,
+    thinking: !!S.settings.thinking,
+  };
+  refreshedModels = new Map();
+  S.testProviderId = '';
+  $('app-version').textContent = 'v' + (S.settings.version || '0.2.1');
   $('test-result').textContent = '';
   $('test-result').className = 'test-result';
-  $('set-base-preview').textContent = basePreview($('set-base').value);
+  $('btn-test-key').disabled = false;
+  loadProviderForm();
   $('settings-modal').hidden = false;
 }
 
 function closeSettings() {
   $('settings-modal').hidden = true;
+  settingsDraft = null;
+}
+
+function onProviderChange() {
+  if (!settingsDraft) return;
+  syncDraftFromForm();
+  settingsDraft.provider = $('set-provider').value;
+  $('test-result').textContent = '';
+  $('test-result').className = 'test-result';
+  $('btn-test-key').disabled = false;
+  loadProviderForm();
 }
 
 function saveSettingsFromForm() {
+  if (!settingsDraft) return;
+  syncDraftFromForm();
   try {
     call('saveSettings', JSON.stringify({
-      apiKey: $('set-key').value.trim(),
-      baseUrl: $('set-base').value.trim(),
-      model: $('set-model').value.trim(),
-      thinking: $('set-thinking').checked,
+      provider: settingsDraft.provider,
+      keys: settingsDraft.keys,
+      models: settingsDraft.models,
+      customBaseUrl: settingsDraft.customBaseUrl,
+      thinking: settingsDraft.thinking,
     }));
     const fresh = callRaw('getSettings');
-    if (fresh && fresh.ok !== false) S.settings = { ...S.settings, ...fresh };
+    S.settings = normalizeSettings(fresh && fresh.ok !== false ? fresh : settingsDraft);
     updateModelChip();
     closeSettings();
-    toast(S.settings.apiKey ? 'Settings saved' : 'Settings saved — add an API key to chat');
+    const p = activeProvider();
+    const ready = (!providerRequiresKey(p) || !!providerKey(p)) && !!providerBase(p) && !!providerModel(p);
+    toast(ready ? `Saved · ${p.name}` : `Saved — finish ${p.name} settings to chat`);
   } catch (e) {
     toast(e.message, true);
   }
 }
 
 function testConnectionFromForm() {
-  const key = $('set-key').value.trim();
-  const base = $('set-base').value.trim();
+  if (!settingsDraft) return;
+  syncDraftFromForm();
+  const p = draftProvider();
   const res = $('test-result');
-  if (!key) { res.className = 'test-result err'; res.textContent = 'Enter your API key first.'; return; }
+  const key = $('set-key').value.trim();
+  const requiresKey = providerRequiresKey(p);
+  if (requiresKey && !key) {
+    res.className = 'test-result err';
+    res.textContent = `Enter your ${p.name} API key first.`;
+    return;
+  }
+  const base = p.customBase ? $('set-base').value.trim() : (p.baseUrl || '');
+  if (!base) {
+    res.className = 'test-result err';
+    res.textContent = 'Enter the server base URL first.';
+    return;
+  }
   const id = ++S.testRequestId;
+  S.testProviderId = p.id;
   res.className = 'test-result';
   res.textContent = 'Testing…';
   $('btn-test-key').disabled = true;
   try {
-    callRaw('testConnection', id, key, base);
+    callRaw('testConnection', id, JSON.stringify({
+      providerId: p.id,
+      name: p.name,
+      mode: p.mode,
+      baseUrl: base,
+      apiKey: key,
+      model: $('set-model').value.trim() || providerModel(p),
+      requiresKey,
+    }));
   } catch (e) {
     res.className = 'test-result err';
     res.textContent = e.message || String(e);
@@ -893,15 +1111,20 @@ function testConnectionFromForm() {
 window.__nativeTestResult = function handleTestResult(r) {
   if (!r || r.requestId !== S.testRequestId) return;
   $('btn-test-key').disabled = false;
+  if (!settingsDraft || S.testProviderId !== draftProvider().id) return;
+  const p = draftProvider();
   const res = $('test-result');
   if (r.ok) {
     const models = Array.isArray(r.models) ? r.models : [];
     if (models.length) {
-      const dl = $('model-list');
-      dl.innerHTML = models.map((m) => `<option value="${esc(m)}"></option>`).join('');
-      res.textContent = `✓ Connected. Models: ${models.join(', ')}`;
+      refreshedModels.set(p.id, models);
+      renderModelDatalist(p);
+      const model = $('set-model').value.trim();
+      const found = model && models.includes(model);
+      const modelNote = model ? (found ? ` · ${model} found` : ` · ${model} not in the list (you can still try it)`) : '';
+      res.textContent = `✓ Connected · ${models.length} model${models.length === 1 ? '' : 's'} available${modelNote}`;
     } else {
-      res.textContent = '✓ Connected.';
+      res.textContent = `✓ Connected to ${p.name}.`;
     }
     res.className = 'test-result ok';
   } else {
@@ -1033,7 +1256,11 @@ function bindEvents() {
     k.type = show ? 'text' : 'password';
     $('btn-toggle-key').textContent = show ? 'Hide' : 'Show';
   });
-  $('set-base').addEventListener('input', () => { $('set-base-preview').textContent = basePreview($('set-base').value); });
+  $('set-provider').addEventListener('change', onProviderChange);
+  $('set-base').addEventListener('input', () => {
+    const p = settingsDraft ? draftProvider() : activeProvider();
+    $('set-base-preview').textContent = basePreview($('set-base').value, p.mode);
+  });
   $('btn-test-key').addEventListener('click', testConnectionFromForm);
   $('btn-save-settings').addEventListener('click', saveSettingsFromForm);
   for (const id of ['set-key', 'set-model', 'set-base']) {
@@ -1056,11 +1283,12 @@ function bindEvents() {
 
 function init() {
   initEditor();
+  buildProviderSelect();
   bindEvents();
 
   try {
     const s = callRaw('getSettings');
-    if (s && s.ok !== false) S.settings = { ...S.settings, ...s };
+    if (s && s.ok !== false) S.settings = normalizeSettings(s);
   } catch (e) {
     toast(e.message, true);
   }

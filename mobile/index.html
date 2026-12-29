@@ -105,54 +105,54 @@
       <div class="sheet-head">
         <div>
           <div class="sheet-title" id="settings-title">Settings</div>
-          <div class="sheet-sub">DeepSeek API · <span id="app-version"></span></div>
+          <div class="sheet-sub">AI provider · <span id="app-version"></span></div>
         </div>
         <button class="icon-btn" data-close="settings" aria-label="Close">✕</button>
       </div>
       <div class="sheet-body">
         <div class="callout">
-          On mobile, DeepSeek IDE talks to the <b>official DeepSeek API</b> with your own API key.
-          It does not drive the chat.deepseek.com website. Get a key at
-          <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a>.
+          On mobile, DeepSeek IDE connects directly to the <b>API provider</b> you choose below with your own API key
+          (it does not drive the chat.deepseek.com website). Keys are stored only on this device and sent only to that provider.
         </div>
 
         <label class="field">
-          <span class="field-label">API key</span>
+          <span class="field-label">Provider</span>
+          <select id="set-provider"></select>
+          <span class="field-help" id="set-provider-note"></span>
+        </label>
+
+        <div class="field">
+          <span class="field-label">API key <a id="set-key-link" class="field-link" target="_blank" rel="noopener" hidden>Get a key ↗</a></span>
           <div class="input-row">
             <input id="set-key" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="sk-…">
             <button class="btn tiny ghost" id="btn-toggle-key" type="button">Show</button>
           </div>
-          <span class="field-help">Stored only on this device, in the app's private preferences.</span>
-        </label>
+          <span class="field-help" id="set-key-help">Stored only on this device, in the app's private preferences.</span>
+        </div>
 
         <label class="field">
           <span class="field-label">Model</span>
-          <input id="set-model" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" list="model-list" placeholder="deepseek-flash">
-          <datalist id="model-list">
-            <option value="deepseek-flash"></option>
-            <option value="deepseek-v4-pro"></option>
-            <option value="deepseek-chat"></option>
-            <option value="deepseek-reasoner"></option>
-          </datalist>
-          <span class="field-help">Use the model ids listed by “Test connection”.</span>
+          <input id="set-model" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" list="model-list" placeholder="deepseek-chat">
+          <datalist id="model-list"></datalist>
+          <span class="field-help">Pick a suggested model or type any model id. “Test &amp; refresh models” loads the list from the provider.</span>
         </label>
 
         <label class="field">
           <span class="field-label">Base URL</span>
-          <input id="set-base" type="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.deepseek.com">
+          <input id="set-base" type="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://api.deepseek.com/v1">
           <span class="field-help">Requests go to <span id="set-base-preview">https://api.deepseek.com/chat/completions</span>.</span>
         </label>
 
-        <label class="switch-row">
+        <label class="switch-row" id="set-thinking-row">
           <div>
             <div class="field-label">Thinking mode</div>
-            <div class="field-help">Let the model reason before answering. Slower, better for tricky code.</div>
+            <div class="field-help" id="set-thinking-help">Let the model reason before answering. Slower, better for tricky code.</div>
           </div>
           <input type="checkbox" id="set-thinking" class="switch">
         </label>
 
         <div class="test-row">
-          <button class="btn small ghost" id="btn-test-key" type="button">Test connection</button>
+          <button class="btn small ghost" id="btn-test-key" type="button">Test &amp; refresh models</button>
           <span class="test-result" id="test-result"></span>
         </div>
       </div>

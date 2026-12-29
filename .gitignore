@@ -6,3 +6,6 @@ release/
 *.log
 DeepSeek-IDE-*.exe
 DeepSeek-IDE-*.apk
+android/.gradle/
+android/app/build/
+android/app/src/main/assets/

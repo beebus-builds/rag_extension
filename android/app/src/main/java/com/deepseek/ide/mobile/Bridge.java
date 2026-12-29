@@ -16,6 +16,10 @@ import java.util.Arrays;
  * Methods are called from WebView's JavaBridge thread (never the UI thread),
  * so synchronous file work is safe; network work is handed to background
  * threads. Every method returns a JSON string so the JS side can `JSON.parse`.
+ *
+ * Settings are stored per provider in SharedPreferences as JSON maps
+ * (`keys`, `models`) plus the active `provider`, `customBaseUrl` and `thinking`.
+ * API keys never leave the device except in requests to the chosen provider.
  */
 final class Bridge {
     private final Context context;
@@ -38,18 +42,37 @@ final class Bridge {
     public String getSettings() {
         JSONObject out = new JSONObject();
         try {
+            migrateLegacySettings();
             out.put("ok", true);
-            out.put("apiKey", prefs.getString("apiKey", ""));
-            out.put("baseUrl", prefs.getString("baseUrl", DeepSeekClient.DEFAULT_BASE_URL));
-            out.put("model", prefs.getString("model", DeepSeekClient.DEFAULT_MODEL));
+            out.put("provider", prefs.getString("provider", "deepseek-api"));
+            out.put("keys", readObject(prefs.getString("keys", "{}")));
+            out.put("models", readObject(prefs.getString("models", "{}")));
+            out.put("customBaseUrl", prefs.getString("customBaseUrl", ""));
             out.put("thinking", prefs.getBoolean("thinking", false));
-            out.put("defaultBaseUrl", DeepSeekClient.DEFAULT_BASE_URL);
-            out.put("defaultModel", DeepSeekClient.DEFAULT_MODEL);
             out.put("version", context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName);
         } catch (Exception e) {
             err(out, e);
         }
         return out.toString();
+    }
+
+    /** Earlier versions stored a single DeepSeek API key/base/model directly. */
+    private void migrateLegacySettings() {
+        if (prefs.contains("provider")) return;
+        JSONObject keys = new JSONObject();
+        JSONObject models = new JSONObject();
+        try {
+            String legacyKey = prefs.getString("apiKey", "").trim();
+            if (!legacyKey.isEmpty()) keys.put("deepseek-api", legacyKey);
+            String legacyModel = prefs.getString("model", "").trim();
+            if (!legacyModel.isEmpty()) models.put("deepseek-api", legacyModel);
+        } catch (Exception ignored) { }
+        SharedPreferences.Editor ed = prefs.edit();
+        ed.putString("provider", "deepseek-api");
+        ed.putString("keys", keys.toString());
+        ed.putString("models", models.toString());
+        ed.putString("customBaseUrl", "");
+        ed.apply();
     }
 
     @JavascriptInterface
@@ -58,14 +81,16 @@ final class Bridge {
         try {
             JSONObject in = new JSONObject(json == null ? "{}" : json);
             SharedPreferences.Editor ed = prefs.edit();
-            if (in.has("apiKey")) ed.putString("apiKey", in.optString("apiKey", "").trim());
-            if (in.has("baseUrl")) {
-                String b = in.optString("baseUrl", "").trim();
-                ed.putString("baseUrl", b.isEmpty() ? DeepSeekClient.DEFAULT_BASE_URL : b);
+            if (in.has("provider")) {
+                String p = in.optString("provider", "deepseek-api").trim();
+                ed.putString("provider", p.isEmpty() ? "deepseek-api" : p);
             }
-            if (in.has("model")) {
-                String m = in.optString("model", "").trim();
-                ed.putString("model", m.isEmpty() ? DeepSeekClient.DEFAULT_MODEL : m);
+            if (in.has("keys")) ed.putString("keys", cleanMap(in.optJSONObject("keys")).toString());
+            if (in.has("models")) ed.putString("models", cleanMap(in.optJSONObject("models")).toString());
+            if (in.has("customBaseUrl")) {
+                String b = in.optString("customBaseUrl", "").trim();
+                while (b.endsWith("/")) b = b.substring(0, b.length() - 1);
+                ed.putString("customBaseUrl", b);
             }
             if (in.has("thinking")) ed.putBoolean("thinking", in.optBoolean("thinking", false));
             ed.apply();
@@ -74,6 +99,28 @@ final class Bridge {
             err(out, e);
         }
         return out.toString();
+    }
+
+    private static JSONObject cleanMap(JSONObject in) {
+        JSONObject out = new JSONObject();
+        if (in == null) return out;
+        java.util.Iterator<String> it = in.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            String v = in.optString(k, "").trim();
+            if (!v.isEmpty()) {
+                try { out.put(k, v); } catch (Exception ignored) { }
+            }
+        }
+        return out;
+    }
+
+    private static JSONObject readObject(String raw) {
+        try {
+            return new JSONObject(raw == null || raw.isEmpty() ? "{}" : raw);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
     }
 
     /* ------------------------------ workspace ------------------------------ */
@@ -153,18 +200,19 @@ final class Bridge {
     /* ------------------------------ chat ------------------------------ */
 
     @JavascriptInterface
-    public void sendChat(int requestId, String historyJson) {
+    public void sendChat(int requestId, String historyJson, String configJson) {
         try {
             JSONArray history = new JSONArray(historyJson == null ? "[]" : historyJson);
-            String apiKey = prefs.getString("apiKey", "");
-            String baseUrl = prefs.getString("baseUrl", DeepSeekClient.DEFAULT_BASE_URL);
-            String model = prefs.getString("model", DeepSeekClient.DEFAULT_MODEL);
-            boolean thinking = prefs.getBoolean("thinking", false);
-            if (apiKey == null || apiKey.trim().isEmpty()) {
-                emitError(requestId, "NO_API_KEY", "Add your DeepSeek API key in Settings first.");
+            JSONObject cfg = new JSONObject(configJson == null ? "{}" : configJson);
+            String name = cfg.optString("name", "The provider");
+            boolean requiresKey = cfg.optBoolean("requiresKey", true);
+            String apiKey = cfg.optString("apiKey", "").trim();
+            if (requiresKey && apiKey.isEmpty()) {
+                emitError(requestId, "NO_API_KEY", "Add your " + name + " API key in Settings first.");
                 return;
             }
-            client.send(requestId, apiKey, baseUrl, model, thinking, history);
+            cfg.put("apiKey", apiKey);
+            client.send(requestId, cfg, history);
         } catch (Exception e) {
             emitError(requestId, "ERROR", message(e));
         }
@@ -176,9 +224,17 @@ final class Bridge {
     }
 
     @JavascriptInterface
-    public void testConnection(int requestId, String apiKey, String baseUrl) {
+    public void testConnection(int requestId, String configJson) {
         Thread t = new Thread(() -> {
-            JSONObject result = DeepSeekClient.testConnection(apiKey, baseUrl);
+            JSONObject result;
+            try {
+                result = DeepSeekClient.testConnection(new JSONObject(configJson == null ? "{}" : configJson));
+            } catch (Exception e) {
+                result = new JSONObject();
+                try {
+                    result.put("ok", false).put("error", message(e));
+                } catch (Exception ignored) { }
+            }
             try {
                 result.put("requestId", requestId);
             } catch (Exception ignored) { }

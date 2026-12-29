@@ -20,7 +20,7 @@
 | App | File | Size | Platform |
 | :--- | :--- | ---: | :--- |
 | 🖥️ **Desktop** — installer | `DeepSeek-IDE-Setup-0.2.1.exe` | 118.5 MB | Windows 10 / 11 (x64) |
-| 🖥️ **Desktop** — portable | `DeepSeek-IDE-Portable-0.2.1.exe` | 107.6 MB | Windows 10 / 11 (x64) — no install needed |
+| 🖥️ **Desktop** — portable | `DeepSeek-IDE-Portable-0.2.1.exe` | 107.7 MB | Windows 10 / 11 (x64) — no install needed |
 | 📱 **Mobile** | `DeepSeek-IDE-Mobile-0.2.1.apk` | 0.3 MB | Android 8.0+ (API 26+) |
 
 > The two desktop executables are the **same application**. Use **Setup** for a normal install, or **Portable** to run it straight from this folder or a USB stick.
@@ -33,12 +33,13 @@
 - **A clear context budget** keeps requests inside DeepSeek's window: up to 120 files and about 300,000 characters of code per message (including the open file).
 - **Mobile history stays lean.** Older chat turns keep only what you typed, so the latest message can carry the current code without resending stale copies.
 
-### ✨ Desktop update — VS Code-style UI + any AI provider
+### ✨ Update — VS Code-style UI + any AI provider (desktop & mobile)
 
 - **New workbench UI:** activity bar, explorer, project search, editor tabs (CodeMirror 6), command palette (**Ctrl+K**), quick open (**Ctrl+P**), project search (**Ctrl+Shift+F**), status bar, and light/dark themes.
 - **Pick the model in the chat header.** Alongside **DeepSeek Web** (your signed-in Chrome, no API key), the desktop app can talk directly to API providers:
   **OpenAI (GPT)**, **Anthropic (Claude)**, **Google Gemini**, **DeepSeek API**, **Qwen (DashScope)**, **Meta AI**, **NVIDIA NIM**, **Groq**, **Mistral**, **OpenRouter**, **Together**, or any **custom OpenAI-compatible** server (Ollama, LM Studio, vLLM, …).
-- **Settings panel:** paste an API key, choose a model, **Refresh models** and **Test connection** before sending. API keys are stored only on your machine in the app's `data/settings.json` (`%APPDATA%\DeepSeek IDE\data\settings.json` on Windows), are never sent anywhere except the provider you configured, and are never returned to the browser UI.
+- **The Android app shares the same provider list** (all of the above except DeepSeek Web, which needs desktop Chrome): provider picker, per-provider API key/model, **Test & refresh models**, custom base URL, thinking mode and streamed reasoning. DeepSeek API stays the default.
+- **Settings panel:** paste an API key, choose a model, **Refresh models** and **Test connection** before sending. On desktop, API keys are stored only on your machine in the app's `data/settings.json` (`%APPDATA%\DeepSeek IDE\data\settings.json` on Windows); on Android they stay in the app's private preferences. Keys are never sent anywhere except the provider you configured and are never returned to the UI.
 - **Streaming replies with reasoning and Stop:** API providers stream tokens live, show reasoning/thinking text when the model returns it, keep recent conversation history, and can be stopped mid-reply.
 - **More reliable DeepSeek Web input:** large project prompts are inserted into the chat composer directly (React-safe) instead of relying on slow simulated typing, and a stalled composer now reports a clear error instead of hanging for 30 seconds.
 
@@ -48,14 +49,14 @@
 
 | | 🖥️ Desktop | 📱 Mobile |
 | :--- | :--- | :--- |
-| **Connects to AI via** | `chat.deepseek.com` in your own signed-in Chrome (**no API key**) or any API provider you configure (OpenAI, Claude, Gemini, DeepSeek API, Qwen, Groq, Mistral, NVIDIA, OpenRouter, custom OpenAI-compatible) | Official DeepSeek API — **your own API key** |
-| **Cost** | Whatever your DeepSeek web account already includes | Pay-as-you-go per DeepSeek API pricing |
+| **Connects to AI via** | `chat.deepseek.com` in your own signed-in Chrome (**no API key**) or any API provider you configure (OpenAI, Claude, Gemini, DeepSeek API, Qwen, Meta, Groq, Mistral, NVIDIA, OpenRouter, Together, custom OpenAI-compatible) | Any API provider you configure — **DeepSeek API** by default, plus OpenAI, Claude, Gemini, Qwen, Meta, Groq, Mistral, NVIDIA, OpenRouter, Together, custom OpenAI-compatible — **your own API key** |
+| **Cost** | Whatever your DeepSeek web account already includes | Pay-as-you-go per your chosen provider's pricing |
 | **Runs on** | Windows 10 / 11 PC | Android 8.0+ phone or tablet |
 | **Your files** | Any folder on your PC, chosen with a native folder picker | A private workspace on the phone |
 | **Editor** | CodeMirror 6 with tabs, file explorer and diff preview | CodeMirror 6 with Files / Editor / Chat / Changes tabs and diff preview |
 | **Safety** | Nothing is written until you click **Apply**; overwritten files are backed up | Nothing is written until you tap **Apply**; overwritten files are backed up |
 
-**Why do they connect differently?** Android cannot run desktop Chrome with automation, so the desktop's "real browser, your own login" trick is impossible inside an APK. The mobile app is a standalone DeepSeek API client instead. Both apps share the same edit format, the same diff review, and the same "nothing changes until you approve it" rule.
+**Why do they connect differently?** Android cannot run desktop Chrome with automation, so the desktop's "real browser, your own login" trick is impossible inside an APK. The mobile app is a standalone API client instead, with the same provider presets minus DeepSeek Web. Both apps share the same edit format, the same diff review, and the same "nothing changes until you approve it" rule.
 
 ---
 
@@ -87,7 +88,7 @@
 
 1. Copy `DeepSeek-IDE-Mobile-0.2.1.apk` to your phone and open it. When Android asks, allow **Install unknown apps** for the app you're opening it with. It installs over 0.2.0 with the same signing key, so your workspace, chat history and API key are kept.
 2. On first launch you get a small sample project (`README.md`, `src/hello.js`) in the app's private storage.
-3. Tap **⚙** and enter your **DeepSeek API key** from [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys). Optionally change the **model**, **Base URL** or **Thinking mode**, tap **Test connection** to verify the key and list available models, then **Save settings**.
+3. Tap **⚙**, pick a **provider** (DeepSeek API is the default), and paste its **API key** — for DeepSeek get one at [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys). Pick or type a **model**, tap **Test & refresh models** to verify the key and load the provider's model list, optionally switch on **Thinking mode**, then **Save settings**. Each provider keeps its own key, model and custom base URL, so you can switch providers without re-entering anything.
 4. **Files** — browse, open, create (**＋ New file**) or delete files.<br>
    **Editor** — syntax-highlighted editing with **Save**.<br>
    **Chat** — describe a feature or fix. Replies stream in. The app sends the full contents of your workspace's text files; "Include open file" also pins the file currently open in the editor.<br>
@@ -98,10 +99,11 @@
 
 | Setting | Default | Notes |
 | :--- | :--- | :--- |
-| **API key** | – | Stored only in the app's private preferences |
-| **Model** | `deepseek-flash` | e.g. `deepseek-v4-pro` for the larger model |
-| **Base URL** | `https://api.deepseek.com` | Requests go to `<base>/chat/completions`; `/v1` and full URLs also work |
-| **Thinking mode** | Off | When on, the chat shows *Thinking…* while the model reasons |
+| **Provider** | DeepSeek API | OpenAI-compatible providers or Anthropic (Claude); DeepSeek Web is desktop-only |
+| **API key** | – | Per provider, stored only in the app's private preferences; optional for local custom servers |
+| **Model** | Provider default (`deepseek-chat` for DeepSeek API) | Pick a suggestion, load the live list with **Test & refresh models**, or type any model id |
+| **Base URL** | Provider default | Editable for **Custom server**; OpenAI-compatible requests go to `<base>/chat/completions`, Anthropic to `<base>/messages` |
+| **Thinking mode** | Off | DeepSeek API sends `thinking`, Anthropic streams extended thinking; the chat shows *Thinking…* and a collapsible Reasoning section |
 
 ### Good to know
 
@@ -153,17 +155,21 @@ flowchart LR
 - Recent user/assistant turns are kept in memory for follow-up questions while the system message is rebuilt from the current files on every turn. **New chat** clears that history.
 - Model lists come from `GET <baseUrl>/models`; if a server doesn't implement it, **Test connection** falls back to a tiny one-word chat request.
 
-### Mobile — official API, streaming
+### Mobile — API providers, streaming
 
 ```mermaid
 flowchart LR
     U["You"] -->|"chat message"| IDE["DeepSeek IDE Mobile"]
-    IDE -->|"HTTPS + API key, SSE stream"| API["api.deepseek.com"]
-    API -->|"streamed reply"| IDE
+    IDE -->|"HTTPS + API key, SSE stream"| API["Chosen provider (DeepSeek API,<br/>OpenAI, Anthropic, Gemini, …, custom)"]
+    API -->|"streamed reply + reasoning"| IDE
     IDE --> DIFF["Diff preview"]
     DIFF -->|"you tap Apply"| WS["Private workspace"]
     WS -.->|"backup before write"| BAK["On-device backups"]
 ```
+
+- OpenAI-compatible providers use `POST <baseUrl>/chat/completions` with `stream: true`; Anthropic uses `POST <baseUrl>/messages` with the Messages streaming format. Non-streaming JSON replies are also accepted.
+- Model lists come from `GET <baseUrl>/models`; if a server doesn't implement it, **Test & refresh models** falls back to a tiny one-word chat request.
+- Existing installs are migrated automatically: the old single DeepSeek API key and model become the **DeepSeek API** provider's key and model.
 
 ### The edit format
 
@@ -195,7 +201,7 @@ If DeepSeek doesn't follow the format, you'll see **"No file changes were found 
 | :--- | :--- | :--- |
 | Project files | The folder you chose | `/data/data/com.deepseek.ide.mobile/files/workspace` |
 | Backups | `%APPDATA%\DeepSeek IDE\backups\<project-hash>\<timestamp>\` | `.../files/backups/<timestamp>/` (last 20 kept) |
-| Settings / login | Dedicated Chrome profile at `%LOCALAPPDATA%\deepseek-ide\chrome-profile`; provider selection + API keys in `%APPDATA%\DeepSeek IDE\data\settings.json` | App-private preferences (API key, model, Base URL, thinking) |
+| Settings / login | Dedicated Chrome profile at `%LOCALAPPDATA%\deepseek-ide\chrome-profile`; provider selection + API keys in `%APPDATA%\DeepSeek IDE\data\settings.json` | App-private preferences (active provider, per-provider keys/models, custom Base URL, thinking) |
 | Chat history | DeepSeek Web history in the Chrome tab; API-mode history held in the IDE window (last 24 turns, reset with **New chat**) | Stored on the device |
 
 ---
@@ -212,9 +218,9 @@ If DeepSeek doesn't follow the format, you'll see **"No file changes were found 
 | DeepSeek Web composer is busy | Wait for the current reply in the Chrome window to finish (or close any dialog), then send again |
 | "No file changes were found in this reply" | The reply had no `edit path=` blocks; ask DeepSeek to rewrite the files using the format |
 | Mobile can't install the APK | Allow **Install unknown apps** for the file manager/browser you're opening it with |
-| Mobile says invalid API key | Re-enter the key in **⚙** and tap **Test connection** |
-| Mobile shows balance / rate-limit errors | Check your balance and limits on the DeepSeek platform, then retry |
-| Mobile can't connect | Check internet access and the **Base URL** in **⚙** (default `https://api.deepseek.com`) |
+| Mobile says invalid API key | Re-enter the key for that provider in **⚙** and tap **Test & refresh models** |
+| Mobile shows balance / rate-limit errors | Check your balance and limits on that provider's dashboard, then retry |
+| Mobile can't connect or returns 404 | Check internet access, the selected provider's **Base URL** (custom servers usually need `/v1`), and the model id |
 | Mobile files disappeared after reinstall | The workspace is app-private; uninstalling or clearing app data removes it |
 
 ---
@@ -225,9 +231,9 @@ These are the ready-to-use 0.2.1 packages. Each desktop package is self-containe
 
 | File | Size | SHA-256 |
 | :--- | ---: | :--- |
-| `DeepSeek-IDE-Setup-0.2.1.exe` | 118.46 MB | `EE6263CCAB7B1F1B26FE0E7E6D6C9D4B74776F6C5A041588F3856B6892DCABDF` |
-| `DeepSeek-IDE-Portable-0.2.1.exe` | 107.63 MB | `CA5E555BD7F6A9E5C86A027C8A74665033A8B62CF6D656667E36D24C84182838` |
-| `DeepSeek-IDE-Mobile-0.2.1.apk` | 0.29 MB | `08DAD90A867D6D79BC6BEE862F0D41E1ADF34865477CC28F634BF00FB4AA0C58` |
+| `DeepSeek-IDE-Setup-0.2.1.exe` | 118.48 MB | `8E56807968579626257ECEC88B3DCA492543E75628398EA6466B18AFE4C6335A` |
+| `DeepSeek-IDE-Portable-0.2.1.exe` | 107.65 MB | `AC814C52B5B71E886B8BE3E19CA67EC4EA10DBF01BE51EA1444918E1183903DB` |
+| `DeepSeek-IDE-Mobile-0.2.1.apk` | 0.30 MB | `09A02CD16C317F28E6137E1DC49C87EC7B5403B289A2B162FF62DBFA3C11027F` |
 
 On Windows, verify a download with `Get-FileHash <file> -Algorithm SHA256`; on Linux/macOS use `sha256sum <file>`.
 
@@ -236,7 +242,7 @@ On Windows, verify a download with `Get-FileHash <file> -Algorithm SHA256`; on L
 ## ⚠️ Good to know & limitations
 
 - **Desktop is website automation.** Use it for your own projects at a normal pace; rate limits, login challenges, feature toggles and DeepSeek UI changes apply, and automated access may be restricted by DeepSeek's terms.
-- **Mobile is API-based.** You need an API key with available balance; usage is billed by DeepSeek according to API pricing. The app never automates the website.
+- **Mobile is API-based.** You need an API key with available balance from your chosen provider; usage is billed by that provider according to its pricing. The app never automates the website.
 - **No auto-apply, by design.** Both apps always show a diff first and back up files before overwriting or deleting them.
 - **Mobile workspace is private.** There is no folder picker or sync to the phone's shared storage — files stay inside the app.
 - **Verification.** Both apps were checked end-to-end against local mock DeepSeek servers (the packaged desktop app on Windows, and the APK on an Android 15 emulator). Live calls with a personal DeepSeek account or API key were not run for you — sign in (desktop) or enter your key (mobile) to go live.
