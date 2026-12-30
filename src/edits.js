@@ -351,19 +351,28 @@ function buildContextLines({
   return { parts, ctx };
 }
 
+function instructionLinesFor(agent) {
+  // Agent mode keeps the short header, then the agent instructions (which
+  // include the edit-block format for reviewable changes).
+  return agent ? [...INSTRUCTION_LINES.slice(0, 2), ...AGENT_INSTRUCTION_LINES] : INSTRUCTION_LINES;
+}
+
 function buildPromptString(args) {
   const maxChars = Number.isFinite(args.maxChars) && args.maxChars > 0 ? args.maxChars : PROMPT_TOTAL_CHARS;
+  const lines = instructionLinesFor(args.agent);
   let budget = maxChars;
   for (let attempt = 0; attempt < 4; attempt++) {
     const { parts } = buildContextLines({ ...args, maxChars: budget });
-    const prompt = [...parts, ...INSTRUCTION_LINES].join('\n');
+    const prompt = [...parts, ...lines].join('\n');
     if (prompt.length <= maxChars) return prompt;
     budget = Math.max(4000, Math.floor(budget * 0.75));
   }
   const { parts } = buildContextLines({ ...args, maxChars: 4000 });
-  const prompt = [...parts, ...INSTRUCTION_LINES].join('\n');
+  const prompt = [...parts, ...lines].join('\n');
   return prompt.length <= maxChars ? prompt : prompt.slice(0, maxChars);
 }
+
+import { AGENT_INSTRUCTION_LINES } from './toolProtocol.js';
 
 const INSTRUCTION_LINES = [
   '',
@@ -389,10 +398,10 @@ const INSTRUCTION_LINES = [
 
 export function buildIdePrompt({
   userMessage, projectName, active, tree, files, includeContext = true,
-  omittedFiles = [], maxChars = PROMPT_TOTAL_CHARS,
+  omittedFiles = [], maxChars = PROMPT_TOTAL_CHARS, agent = false,
 }) {
   return buildPromptString({
-    userMessage, projectName, active, tree, files, includeContext, omittedFiles, maxChars,
+    userMessage, projectName, active, tree, files, includeContext, omittedFiles, maxChars, agent,
   });
 }
 
@@ -404,15 +413,16 @@ export function buildIdePrompt({
  */
 export function buildIdeMessages({
   userMessage, projectName, active, tree, files, includeContext = true,
-  omittedFiles = [], maxChars = PROMPT_TOTAL_CHARS,
+  omittedFiles = [], maxChars = PROMPT_TOTAL_CHARS, agent = false,
 }) {
   let system = '';
   let budget = maxChars;
+  const lines = instructionLinesFor(agent);
   for (let attempt = 0; attempt < 4; attempt++) {
     const { ctx } = buildContextLines({
       userMessage: '', projectName, active, tree, files, includeContext, omittedFiles, maxChars: budget,
     });
-    const systemParts = [INSTRUCTION_LINES.slice(1).join('\n')];
+    const systemParts = [lines.slice(1).join('\n')];
     if (ctx.length) systemParts.push('---', '[DeepSeek IDE context]', ctx.join('\n\n'));
     system = systemParts.join('\n\n');
     if (system.length <= maxChars) break;

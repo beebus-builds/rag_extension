@@ -9,6 +9,10 @@ import {
   buildIdePrompt, buildIdeMessages, parseEdits, normalizeRelPath,
   PROMPT_FILE_MAX_CHARS, PROMPT_FILES_TOTAL_CHARS,
 } from './edits.js';
+import {
+  parseToolCalls, formatToolResults, AGENT_MAX_STEPS, AGENT_MAX_TOOLS_PER_STEP,
+} from './toolProtocol.js';
+import { runProjectTool, runShellCommand } from './tools.js';
 import { mockReplyFor } from './mock.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -46,6 +50,203 @@ export function createApp() {
       else edits.push({ path: info.path, content: ed.content, oldContent: info.oldContent, exists: info.exists });
     }
     send({ type: 'done', reply, source, edits, rejected, ...extra });
+  }
+
+  /* ----------------------------- agent (tool) mode ----------------------------- */
+
+  let agentToolSeq = 0;
+  /** run_command approvals waiting for the user: id -> { resolve, timer }. */
+  const pendingApprovals = new Map();
+
+  function resolveApproval(id, approved) {
+    const entry = pendingApprovals.get(id);
+    if (!entry) return false;
+    pendingApprovals.delete(id);
+    clearTimeout(entry.timer);
+    entry.resolve(!!approved);
+    return true;
+  }
+
+  function requestCommandApproval(id, command, send, ac) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolveApproval(id, false), 5 * 60 * 1000);
+      pendingApprovals.set(id, { resolve, timer });
+      send({ type: 'tool_confirm', id, tool: 'run_command', command });
+      ac.signal.addEventListener('abort', () => resolveApproval(id, false), { once: true });
+    });
+  }
+
+  async function executeAgentTools(calls, { send, ac }) {
+    const results = [];
+    for (const call of calls.slice(0, AGENT_MAX_TOOLS_PER_STEP)) {
+      if (ac.signal.aborted) break;
+      const id = `tc${++agentToolSeq}`;
+      send({ type: 'tool', id, tool: call.tool, args: call.args, status: 'running' });
+      let result;
+      if (call.tool === 'run_command') {
+        const approved = await requestCommandApproval(id, String(call.args?.command ?? ''), send, ac);
+        if (!approved) {
+          result = { ok: false, summary: 'denied', output: 'The user did not approve this command. Do not run it again unless the user asks.' };
+        } else {
+          result = await runShellCommand(call.args?.command, { signal: ac.signal });
+        }
+      } else {
+        try {
+          result = await runProjectTool(call);
+        } catch (e) {
+          result = { ok: false, summary: 'error', output: e?.message || String(e) };
+        }
+      }
+      send({
+        type: 'tool', id, tool: call.tool, args: call.args,
+        status: result.ok ? 'done' : 'error',
+        summary: result.summary || '',
+        output: String(result.output || '').slice(0, 4000),
+      });
+      results.push({ tool: call.tool, args: call.args, result });
+      if (call.tool === 'write_file' && result.ok) {
+        const rel = normalizeRelPath(call.args?.path);
+        if (rel) send({ type: 'file_changed', path: rel });
+      }
+    }
+    return results;
+  }
+
+  /**
+   * Stream one completion from an API provider, forwarding deltas/reasoning to
+   * the client. Returns the full text and reasoning.
+   */
+  async function streamApiCompletion(sel, msgs, { send, ac }) {
+    let full = '';
+    let reasoning = '';
+    let lastDelta = 0;
+    let lastReasoning = 0;
+    let lastSentText = '';
+    let pendingFlush = null;
+    const flushText = () => {
+      pendingFlush = null;
+      lastDelta = Date.now();
+      if (full === lastSentText) return;
+      lastSentText = full;
+      send({ type: 'delta', text: full.slice(-20000) });
+    };
+    try {
+      const result = await llm.streamChat(sel, msgs, {
+        signal: ac.signal,
+        onDelta: (chunk) => {
+          full += chunk;
+          if (Date.now() - lastDelta > 70) {
+            if (pendingFlush) { clearTimeout(pendingFlush); pendingFlush = null; }
+            flushText();
+          } else if (!pendingFlush) {
+            pendingFlush = setTimeout(flushText, 70);
+          }
+        },
+        onReasoning: (chunk) => {
+          reasoning += chunk;
+          const now = Date.now();
+          if (now - lastReasoning > 150) {
+            lastReasoning = now;
+            send({ type: 'reasoning', text: reasoning.slice(-20000) });
+          }
+        },
+      });
+      if (pendingFlush) { clearTimeout(pendingFlush); pendingFlush = null; }
+      // Make sure the client receives the final text even when a fast stream
+      // finished inside the 70ms throttle window (no timer fired yet).
+      if (full && full !== lastSentText) {
+        lastSentText = full;
+        send({ type: 'delta', text: full.slice(-20000) });
+      }
+      return { text: result.text || full, reasoning: result.reasoning || reasoning };
+    } catch (e) {
+      if (pendingFlush) clearTimeout(pendingFlush);
+      throw e;
+    }
+  }
+
+  /**
+   * The OpenCode-style agent loop: send the request with agent instructions,
+   * execute any tool calls the model makes (asking the user before shell
+   * commands), feed the results back, and repeat until the model answers
+   * without tools or the step cap is reached.
+   */
+  async function runAgent({ send, sel, text, root, active, fileContents, ac, extraction }) {
+    const projectName = path.basename(root);
+    const tree = project.getTree();
+    if (sel.mode === 'web') {
+      let prompt = buildIdePrompt({
+        userMessage: text, projectName, active, tree,
+        files: fileContents.files, omittedFiles: fileContents.omitted || [], agent: true,
+      });
+      let lastDelta = 0;
+      for (let step = 1; step <= AGENT_MAX_STEPS; step++) {
+        if (ac.signal.aborted) throw appAbortError();
+        send({
+          type: 'status',
+          text: step === 1 ? 'Agent: sending the project context to DeepSeek…' : `Agent: step ${step} of ${AGENT_MAX_STEPS}…`,
+        });
+        const result = await ds.sendMessage({
+          prompt,
+          extraction: extraction || 'auto',
+          onProgress: ({ text: preview }) => {
+            const now = Date.now();
+            if (now - lastDelta > 350) {
+              lastDelta = now;
+              send({ type: 'delta', text: preview.slice(-20000) });
+            }
+          },
+        });
+        lastDelta = 0;
+        const reply = result.reply || '';
+        const calls = parseToolCalls(reply);
+        if (!calls.length) {
+          await finishEdits(send, reply, result.source, { agent: true, steps: step });
+          return;
+        }
+        const results = await executeAgentTools(calls, { send, ac });
+        prompt = formatToolResults(results);
+      }
+      send({ type: 'note', text: `Agent stopped after ${AGENT_MAX_STEPS} steps without a final answer. Send a follow-up message to continue.` });
+    } else {
+      const [sysMsg] = buildIdeMessages({
+        userMessage: text, projectName, active, tree,
+        files: fileContents.files, omittedFiles: fileContents.omitted || [], agent: true,
+      });
+      const msgs = [sysMsg, { role: 'user', content: text }];
+      const modelLabel = sel.model ? ` · ${sel.model}` : '';
+      for (let step = 1; step <= AGENT_MAX_STEPS; step++) {
+        if (ac.signal.aborted) throw appAbortError();
+        send({
+          type: 'status',
+          text: step === 1 ? `Agent: asking ${sel.name}${modelLabel}…` : `Agent: step ${step} of ${AGENT_MAX_STEPS}…`,
+        });
+        const { text: reply, reasoning } = await streamApiCompletion(sel, msgs, { send, ac });
+        const calls = parseToolCalls(reply);
+        if (!calls.length) {
+          apiHistory.push(
+            { role: 'user', content: text.slice(0, HISTORY_MAX_CHARS) },
+            { role: 'assistant', content: reply.slice(0, HISTORY_MAX_CHARS) },
+          );
+          if (apiHistory.length > HISTORY_MAX_MESSAGES) apiHistory = apiHistory.slice(-HISTORY_MAX_MESSAGES);
+          await finishEdits(send, reply, 'api', {
+            provider: sel.providerId, model: sel.model, agent: true, steps: step,
+            ...(reasoning ? { reasoning: reasoning.slice(-20000) } : {}),
+          });
+          return;
+        }
+        msgs.push({ role: 'assistant', content: reply });
+        const results = await executeAgentTools(calls, { send, ac });
+        msgs.push({ role: 'user', content: formatToolResults(results) });
+      }
+      send({ type: 'note', text: `Agent stopped after ${AGENT_MAX_STEPS} steps without a final answer. Send a follow-up message to continue.` });
+    }
+  }
+
+  function appAbortError() {
+    const e = new Error('Response stopped.');
+    e.code = 'ABORTED';
+    return e;
   }
 
   app.get('/api/state', ah(async (req, res) => {
@@ -159,6 +360,13 @@ export function createApp() {
     res.json({ ok: true, aborted });
   }));
 
+  /** Answer to a pending run_command approval from the UI. */
+  app.post('/api/tool-response', (req, res) => {
+    const { id, approved } = req.body || {};
+    const ok = resolveApproval(String(id || ''), !!approved);
+    res.json({ ok });
+  });
+
   /* ----------------------------- Chrome automation ----------------------------- */
 
   app.post('/api/browser/open', ah(async (req, res) => {
@@ -194,7 +402,7 @@ export function createApp() {
   /* ---------------------------------- chat ---------------------------------- */
 
   app.post('/api/chat', async (req, res) => {
-    const { message, activeFile, includeActiveFile = true, extraction } = req.body || {};
+    const { message, activeFile, includeActiveFile = true, extraction, agent = false } = req.body || {};
     const text = typeof message === 'string' ? message.trim() : '';
     if (!text) return res.status(400).json({ error: 'Message is required' });
     const root = project.getRoot();
@@ -263,7 +471,9 @@ export function createApp() {
       if (omittedCount) contextBits.push(`${omittedCount} omitted to fit the input limit`);
       const contextLabel = contextBits.join(', ');
 
-      if (sel.mode === 'web') {
+      if (agent) {
+        await runAgent({ send, sel, text, root, active, fileContents, ac, extraction });
+      } else if (sel.mode === 'web') {
         const prompt = buildIdePrompt({
           userMessage: text,
           projectName: path.basename(root),
@@ -306,49 +516,7 @@ export function createApp() {
             ? `Asking ${sel.name}${modelLabel} with ${contextLabel}…`
             : `Asking ${sel.name}${modelLabel}…`,
         });
-
-        let full = '';
-        let reasoning = '';
-        let lastDelta = 0;
-        let lastReasoning = 0;
-        let lastSentText = '';
-        let pendingFlush = null;
-        const flushText = () => {
-          pendingFlush = null;
-          lastDelta = Date.now();
-          if (full === lastSentText) return;
-          lastSentText = full;
-          send({ type: 'delta', text: full.slice(-20000) });
-        };
-        const result = await llm.streamChat(sel, msgs, {
-          signal: ac.signal,
-          onDelta: (chunk) => {
-            full += chunk;
-            if (Date.now() - lastDelta > 70) {
-              if (pendingFlush) { clearTimeout(pendingFlush); pendingFlush = null; }
-              flushText();
-            } else if (!pendingFlush) {
-              pendingFlush = setTimeout(flushText, 70);
-            }
-          },
-          onReasoning: (chunk) => {
-            reasoning += chunk;
-            const now = Date.now();
-            if (now - lastReasoning > 150) {
-              lastReasoning = now;
-              send({ type: 'reasoning', text: reasoning.slice(-20000) });
-            }
-          },
-        });
-        if (pendingFlush) { clearTimeout(pendingFlush); pendingFlush = null; }
-        // Make sure the client receives the final text even when a fast stream
-        // finished inside the 70ms throttle window (no timer fired yet).
-        if (full && full !== lastSentText) {
-          lastSentText = full;
-          send({ type: 'delta', text: full.slice(-20000) });
-        }
-        const reply = result.text || full;
-        const think = result.reasoning || reasoning;
+        const { text: reply, reasoning: think } = await streamApiCompletion(sel, msgs, { send, ac });
         apiHistory.push(
           { role: 'user', content: text.slice(0, HISTORY_MAX_CHARS) },
           { role: 'assistant', content: reply.slice(0, HISTORY_MAX_CHARS) },
@@ -366,6 +534,8 @@ export function createApp() {
       else send({ type: 'error', code: err?.code || 'ERROR', message: err?.message || String(err) });
     } finally {
       finished = true;
+      // Deny any run_command approvals still waiting so the agent loop unwinds.
+      for (const id of [...pendingApprovals.keys()]) resolveApproval(id, false);
       if (activeChatAbort === ac) activeChatAbort = null;
       if (!res.writableEnded) res.end();
     }

@@ -1,36 +1,36 @@
 /* ===================================================================
-   DeepSeek IDE — VS Code-style shell
-   Dark theme by default; body.light flips the palette.
+   DeepSeek IDE — OpenCode-style terminal shell
+   Near-black dark theme, monospace everywhere; body.light flips the palette.
    =================================================================== */
 
 :root {
   color-scheme: dark;
-  --bg: #1e1e1e;            /* editor background */
-  --bg-side: #252526;       /* sidebar / panels / status bar */
-  --bg-act: #2d2d30;        /* activity bar + raised surfaces */
-  --bg-3: #2d2d30;          /* hover surfaces */
-  --bg-4: #3c3c3c;          /* inputs / buttons */
-  --bg-hover: #37373b;
-  --border: #3c3c3c;
-  --border-soft: #2b2b2b;
-  --text: #d4d4d4;
-  --text-strong: #e8e8e8;
-  --muted: #a0a0a0;
-  --faint: #6e6e6e;
-  --accent: #4d6bfe;
-  --accent-2: #6d86ff;
-  --accent-dim: rgba(77, 107, 254, 0.18);
-  --green: #3fb950;
-  --red: #f0565b;
-  --amber: #e3a341;
-  --diff-add-bg: rgba(63, 185, 80, 0.14);
-  --diff-add-fg: #a5d6a7;
-  --diff-del-bg: rgba(240, 86, 91, 0.13);
-  --diff-del-fg: #ef9a9a;
-  --mark-bg: rgba(227, 163, 65, 0.35);
-  --shadow: 0 10px 34px rgba(0, 0, 0, 0.5);
-  --mono: Consolas, 'Cascadia Code', 'Courier New', monospace;
-  --ui: system-ui, 'Segoe UI', Roboto, sans-serif;
+  --bg: #0b0d10;            /* editor background — near black */
+  --bg-side: #0f1216;       /* sidebar / panels / status bar */
+  --bg-act: #14181e;        /* activity bar + raised surfaces */
+  --bg-3: #171c23;          /* hover surfaces */
+  --bg-4: #1a2028;          /* inputs / buttons */
+  --bg-hover: #1e252e;
+  --border: #232b35;
+  --border-soft: #1a212a;
+  --text: #d6dce4;
+  --text-strong: #f1f4f8;
+  --muted: #8b95a3;
+  --faint: #5b6572;
+  --accent: #5b8cff;
+  --accent-2: #7da3ff;
+  --accent-dim: rgba(91, 140, 255, 0.16);
+  --green: #4ac26b;
+  --red: #f47174;
+  --amber: #e6b566;
+  --diff-add-bg: rgba(74, 194, 107, 0.13);
+  --diff-add-fg: #9ee2ae;
+  --diff-del-bg: rgba(244, 113, 116, 0.12);
+  --diff-del-fg: #f3b1b3;
+  --mark-bg: rgba(230, 181, 102, 0.3);
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  --mono: 'Cascadia Code', ui-monospace, 'JetBrains Mono', Consolas, 'Courier New', monospace;
+  --ui: 'Cascadia Code', ui-monospace, 'JetBrains Mono', Consolas, 'Courier New', monospace;
 }
 
 body.light {
@@ -68,7 +68,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.5 var(--ui);
+  font: 12.5px/1.55 var(--ui);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -707,6 +707,66 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-strong); }
 }
 .toast.error { background: #3a2426; border-color: #6d3238; color: #ffd4d6; }
 body.light .toast.error { background: #fdecea; border-color: #f2b8b5; color: #8c1d18; }
+
+/* ======================= agent mode ======================= */
+
+.composer-toggles { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.ctx-toggle.agent { color: var(--muted); }
+.ctx-toggle.agent input { accent-color: var(--accent); }
+.ctx-toggle.agent:has(input:checked) { color: var(--accent-2); font-weight: 600; }
+
+/* tool call cards in the chat log */
+.tool-card {
+  border: 1px solid var(--border-soft);
+  border-left: 2px solid var(--accent);
+  background: var(--bg);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  align-self: stretch;
+}
+.tool-card.error { border-left-color: var(--red); }
+.tool-card.running { border-left-color: var(--amber); }
+.tool-card-head { display: flex; align-items: center; gap: 7px; color: var(--text); cursor: pointer; user-select: none; }
+.tool-card-head .tool-ic { flex: 0 0 auto; }
+.tool-card-head .tool-name { font-weight: 700; color: var(--accent-2); }
+.tool-card.write .tool-name { color: var(--green); }
+.tool-card-head .tool-args { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-card-head .tool-state { margin-left: auto; flex: 0 0 auto; font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--faint); }
+.tool-card.done .tool-state { color: var(--green); }
+.tool-card.error .tool-state { color: var(--red); }
+.tool-card.running .tool-state { color: var(--amber); }
+.tool-card pre {
+  margin: 6px 0 2px; padding: 7px 9px;
+  background: var(--bg-side); border: 1px solid var(--border-soft); border-radius: 6px;
+  max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  color: var(--muted); font-size: 11px; line-height: 1.5;
+}
+.tool-card.collapsed pre { display: none; }
+
+/* inline chip where a ```tool fence appears in streamed markdown */
+.tool-fence-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin: 5px 0; padding: 3px 9px;
+  background: var(--accent-dim); border: 1px solid rgba(91, 140, 255, 0.35);
+  border-radius: 999px; color: var(--accent-2);
+  font: 600 10.5px var(--mono); letter-spacing: 0.4px;
+}
+
+/* command approval modal */
+.tool-confirm-modal { border-color: rgba(230, 181, 102, 0.4); }
+.tool-confirm-modal .modal-logo { color: var(--amber); }
+.tool-confirm-note { margin-bottom: 10px; }
+.tool-confirm-cmd {
+  margin: 0 0 6px; padding: 10px 12px;
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 8px; font-family: var(--mono); font-size: 12.5px;
+  color: var(--text-strong); white-space: pre-wrap; word-break: break-word;
+  max-height: 160px; overflow: auto;
+}
+.tool-confirm-actions { justify-content: flex-end; gap: 8px; }
+.tool-confirm-actions kbd { margin-left: 6px; }
 
 /* ======================= responsive ======================= */
 

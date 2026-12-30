@@ -9,6 +9,7 @@ import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
 import { python } from '@codemirror/lang-python';
 import { diffLines } from 'diff';
+import { summarizeToolArgs } from '../src/toolProtocol.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '')
@@ -44,6 +45,8 @@ const S = {
   nextEditId: 1,
   lastStreamRender: 0,
   streamTimer: null,
+  agentTools: [],          // tool-call cards for the current/last agent run
+  agentMode: localStorage.getItem('agentMode') === '1',
 };
 
 let editor = null;
@@ -466,8 +469,41 @@ async function startNewChat() {
       applyBrowser(await api('/api/browser/new-chat', { method: 'POST' }));
     }
     S.messages = [{ role: 'note', text: 'Started a new conversation.' }];
+    S.agentTools = [];
     renderChat();
   } catch (e) { toast(e.message, true); }
+}
+
+/* ------------------------------ agent command approval ------------------------------ */
+
+let toolConfirmResolve = null;
+
+function askCommandConfirm(id, command) {
+  // If a confirm is already open, deny the stale one first.
+  if (toolConfirmResolve) {
+    const stale = toolConfirmResolve;
+    toolConfirmResolve = null;
+    stale.resolve(false);
+  }
+  return new Promise((resolve) => {
+    toolConfirmResolve = { id, resolve };
+    $('tool-confirm-cmd').textContent = command || '(empty command)';
+    $('tool-confirm').hidden = false;
+    setTimeout(() => $('tool-confirm-approve').focus(), 30);
+  });
+}
+
+function answerCommandConfirm(approved) {
+  const pending = toolConfirmResolve;
+  toolConfirmResolve = null;
+  $('tool-confirm').hidden = true;
+  if (!pending) return;
+  pending.resolve(approved);
+  fetch('/api/tool-response', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: pending.id, approved: !!approved }),
+  }).catch(() => { /* server already unwound */ });
 }
 
 /* ------------------------------ sidebar panels ------------------------------ */
@@ -989,6 +1025,11 @@ function renderTextBlocks(raw) {
 }
 
 function renderFence(info, body, open = false) {
+  const firstInfo = (info || '').trim().split(/\s+/)[0].toLowerCase();
+  if (firstInfo === 'tool' || firstInfo === 'tool_call' || firstInfo === 'toolcall') {
+    // The tool call itself is shown as a tool card; don't dump raw JSON here.
+    return '<div class="tool-fence-chip">⚙ tool call</div>';
+  }
   const isEdit = /\bpath\s*=/i.test(info) || /^(edit|edit_file|file|write|create|update|replace)\b/i.test(info);
   if (isEdit) {
     let p = (info.match(/\bpath\s*=\s*([^\s]+)/i) || [])[1] || info.replace(/^\w+\s*[:\-]?\s*/, '').split(/\s+/)[0] || 'file';
@@ -1032,6 +1073,30 @@ function roleLabel() {
   return S.ai.mode === 'web' ? 'DeepSeek Web' : S.ai.providerName;
 }
 
+const TOOL_ICONS = {
+  list_dir: '📁', read_file: '📄', search: '🔍', write_file: '✍️', run_command: '⌨️',
+};
+
+function renderToolCards() {
+  let html = '';
+  for (const t of S.agentTools) {
+    const icon = TOOL_ICONS[t.tool] || '⚙️';
+    const args = summarizeToolArgs(t.tool, t.args);
+    const state = t.status === 'running' ? 'running…' : t.status === 'error' ? 'failed' : 'done';
+    const cls = `tool-card ${t.status}${t.tool === 'write_file' ? ' write' : ''}${t.folded ? ' collapsed' : ''}`;
+    html += `<div class="${cls}" data-tool-id="${esc(t.id)}">
+      <div class="tool-card-head" data-action="fold-tool" data-id="${esc(t.id)}" title="Click to ${t.folded ? 'expand' : 'fold'} the result">
+        <span class="tool-ic">${icon}</span>
+        <span class="tool-name">${esc(t.tool)}</span>
+        <span class="tool-args">${esc(args)}</span>
+        <span class="tool-state">${state}</span>
+      </div>
+      ${t.output ? `<pre>${esc(t.output)}</pre>` : ''}
+    </div>`;
+  }
+  return html;
+}
+
 function renderChat() {
   const log = $('chat-log');
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 140;
@@ -1041,6 +1106,7 @@ function renderChat() {
     html = `<div class="chat-empty">
       <b>Ask the AI to build or change something</b><br>
       Every edit is shown as a diff under <b>Proposed changes</b> and written only after you click <b>Apply</b>.<br><br>
+      Turn on <b>⚡ Agent mode</b> below the input and the AI can read files, search the project, write changes itself and run commands (you approve every command) — like OpenCode.<br><br>
       Press <kbd>Ctrl</kbd>+<kbd>K</kbd> for the command palette, <kbd>Ctrl</kbd>+<kbd>P</kbd> to quick-open a file, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> to search the project.<br><br>
       Use the model button above to switch between DeepSeek Web (Chrome, no key) and API providers such as OpenAI, Claude, Gemini, Qwen, NVIDIA NIM, Groq, OpenRouter and custom servers.
     </div>`;
@@ -1051,6 +1117,7 @@ function renderChat() {
     } else if (msg.role === 'assistant') {
       const meta = [];
       if (msg.editsCount) meta.push(`${msg.editsCount} change${msg.editsCount === 1 ? '' : 's'} proposed`);
+      if (msg.agent) meta.push(`agent · ${msg.steps || 1} step${msg.steps === 1 ? '' : 's'}`);
       if (msg.model) meta.push(msg.model);
       if (msg.provider && msg.provider !== msg.model && !msg.model) meta.push(msg.provider);
       const copyIdx = S.copyStore.length;
@@ -1069,6 +1136,7 @@ function renderChat() {
       html += `<div class="msg msg-note"><div class="msg-body">${esc(msg.text)}</div></div>`;
     }
   }
+  html += renderToolCards();
   if (S.busy) {
     html += `<div class="msg msg-assistant streaming"><div class="msg-role">${esc(roleLabel())} <span class="pulse"></span></div>`
       + `<div class="msg-status">${esc(S.streamStatus || 'Working…')}</div>`;
@@ -1187,10 +1255,51 @@ function setBusyUI() {
   hint.classList.toggle('busy', S.busy);
 }
 
+function upsertToolCard(ev) {
+  let card = S.agentTools.find((t) => t.id === ev.id);
+  if (!card) {
+    card = { id: ev.id, tool: ev.tool, args: ev.args, status: 'running', output: '', folded: false };
+    S.agentTools.push(card);
+  }
+  if (ev.status) card.status = ev.status;
+  if (typeof ev.output === 'string' && ev.output) card.output = ev.output;
+  if (ev.summary && !card.output) card.output = ev.summary;
+  if (ev.status === 'done' || ev.status === 'error') card.folded = true;
+  renderChat();
+}
+
+async function onFileChanged(rel) {
+  await reloadTree();
+  const tab = S.tabs.get(rel);
+  if (tab && !tab.dirty) {
+    try {
+      const file = await api('/api/file?path=' + encodeURIComponent(rel));
+      tab.saved = file.content;
+      tab.content = file.content;
+      tab.state = makeTabState(tab);
+      if (S.activePath === rel) editor.setState(tab.state);
+      renderTabs();
+      updateEditorBar();
+    } catch { /* file may have been deleted */ }
+  }
+}
+
 function handleChatEvent(ev) {
   if (ev.type === 'status') {
     S.streamStatus = ev.text || 'Working…';
     $('composer-hint').textContent = S.streamStatus;
+    renderChat();
+  } else if (ev.type === 'tool') {
+    upsertToolCard(ev);
+    if (ev.status === 'done' && ev.tool === 'write_file' && ev.args?.path) {
+      onFileChanged(ev.args.path).catch(() => {});
+    }
+  } else if (ev.type === 'tool_confirm') {
+    askCommandConfirm(ev.id, ev.command).catch(() => {});
+  } else if (ev.type === 'file_changed') {
+    if (ev.path) onFileChanged(ev.path).catch(() => {});
+  } else if (ev.type === 'note') {
+    S.messages.push({ role: 'note', text: ev.text || '' });
     renderChat();
   } else if (ev.type === 'delta') {
     S.streamText = ev.text || '';
@@ -1221,6 +1330,8 @@ function handleChatEvent(ev) {
       text: ev.reply || '',
       reasoning: ev.reasoning || '',
       editsCount: ev.edits ? ev.edits.length : 0,
+      agent: !!ev.agent,
+      steps: ev.steps || 0,
       model: ev.model || '',
       provider: ev.provider || '',
       label: ev.provider === 'deepseek-web' || source === 'sse' || source === 'dom' || source === 'clipboard'
@@ -1230,7 +1341,7 @@ function handleChatEvent(ev) {
     if (Array.isArray(ev.rejected) && ev.rejected.length) {
       S.messages.push({ role: 'error', code: 'SKIPPED FILES', text: ev.rejected.map((r) => `${r.path}: ${r.reason}`).join('; ') });
     }
-    if ((!ev.edits || !ev.edits.length) && source !== 'api') {
+    if ((!ev.edits || !ev.edits.length) && source !== 'api' && !ev.agent) {
       S.messages.push({ role: 'note', text: 'No file changes were found in this reply. If you asked for an edit, check the reply — the model may not have used the edit block format.' });
     }
   } else if (ev.type === 'error') {
@@ -1265,10 +1376,14 @@ async function sendChat() {
     return;
   }
 
+  const agentMode = !!$('agent-toggle')?.checked;
   S.busy = true;
   S.streamText = '';
   S.streamReasoning = '';
-  S.streamStatus = S.ai?.mode === 'web' ? 'Sending to DeepSeek Web…' : `Asking ${S.ai?.providerName || 'the model'}…`;
+  S.agentTools = [];
+  S.streamStatus = agentMode
+    ? 'Agent: preparing the project context…'
+    : (S.ai?.mode === 'web' ? 'Sending to DeepSeek Web…' : `Asking ${S.ai?.providerName || 'the model'}…`);
   S.messages.push({ role: 'user', text });
   input.value = '';
   autoGrowInput();
@@ -1284,6 +1399,7 @@ async function sendChat() {
         message: text,
         activeFile: S.activePath || null,
         includeActiveFile: $('include-active').checked,
+        agent: agentMode,
       }),
       signal: S.abortCtrl.signal,
     });
@@ -1325,6 +1441,7 @@ async function sendChat() {
     S.streamReasoning = '';
     S.streamStatus = '';
     S.abortCtrl = null;
+    if (toolConfirmResolve) answerCommandConfirm(false);
     renderChat();
     setBusyUI();
     refreshBrowserStatus();
@@ -1342,6 +1459,17 @@ function paletteCommands() {
     { id: 'settings', label: 'Open Settings — providers & API keys', hint: 'Ctrl+,', run: () => setSidebarPanel('settings') },
     { id: 'chat', label: 'Toggle AI chat panel', hint: 'Ctrl+L', run: () => toggleChat() },
     { id: 'new-chat', label: 'Start a new chat', hint: '', run: () => startNewChat() },
+    {
+      id: 'agent-mode',
+      label: `${S.agentMode ? 'Turn off' : 'Turn on'} agent mode (AI can use tools)`,
+      hint: '',
+      run: () => {
+        const box = $('agent-toggle');
+        box.checked = !box.checked;
+        box.dispatchEvent(new Event('change'));
+        toast(box.checked ? 'Agent mode on — the AI can read files, write changes and run commands (you approve commands).' : 'Agent mode off.');
+      },
+    },
     { id: 'theme', label: `Switch to ${S.theme === 'dark' ? 'light' : 'dark'} theme`, hint: '', run: () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('theme', S.theme); applyTheme(); } },
     { id: 'refresh', label: 'Refresh explorer', hint: '', run: () => reloadTree() },
   ];
@@ -1568,6 +1696,15 @@ function bindEvents() {
   $('new-chat-btn').addEventListener('click', startNewChat);
   $('send-btn').addEventListener('click', sendChat);
   $('stop-btn').addEventListener('click', stopChat);
+
+  // agent mode + command approval
+  $('agent-toggle').checked = S.agentMode;
+  $('agent-toggle').addEventListener('change', () => {
+    S.agentMode = $('agent-toggle').checked;
+    localStorage.setItem('agentMode', S.agentMode ? '1' : '0');
+  });
+  $('tool-confirm-approve').addEventListener('click', () => answerCommandConfirm(true));
+  $('tool-confirm-deny').addEventListener('click', () => answerCommandConfirm(false));
   $('chat-input').addEventListener('input', autoGrowInput);
   $('chat-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -1576,6 +1713,12 @@ function bindEvents() {
     }
   });
   $('chat-log').addEventListener('click', async (e) => {
+    const foldHead = e.target.closest('[data-action="fold-tool"]');
+    if (foldHead) {
+      const card = S.agentTools.find((t) => t.id === foldHead.dataset.id);
+      if (card) { card.folded = !card.folded; renderChat(); }
+      return;
+    }
     const fenceBtn = e.target.closest('[data-copy-fence]');
     if (fenceBtn) {
       const text = S.copyStore[Number(fenceBtn.dataset.copyFence)] || '';
@@ -1645,6 +1788,10 @@ function bindEvents() {
   window.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
+    if (!$('tool-confirm').hidden) {
+      if (e.key === 'Enter') { e.preventDefault(); answerCommandConfirm(true); return; }
+      if (e.key === 'Escape') { e.preventDefault(); answerCommandConfirm(false); return; }
+    }
     if (mod && key === 's') { e.preventDefault(); saveActive(); return; }
     if (mod && e.shiftKey && key === 'p') { e.preventDefault(); openPalette('commands'); return; }
     if (mod && key === 'p') { e.preventDefault(); openPalette('files'); return; }

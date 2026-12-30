@@ -22,6 +22,10 @@ import {
   parseEdits, buildIdePrompt, normalizeRelPath, rankPathsForPrompt,
   PROMPT_FILE_MAX_CHARS, PROMPT_FILES_TOTAL_CHARS,
 } from '../src/edits.js';
+import {
+  parseToolCalls, formatToolResults, summarizeToolArgs,
+  AGENT_MAX_STEPS, AGENT_MAX_TOOLS_PER_STEP,
+} from '../src/toolProtocol.js';
 import { PROVIDERS } from '../src/providerPresets.js';
 
 const $ = (id) => document.getElementById(id);
@@ -71,6 +75,8 @@ const S = {
   testProviderId: '',
   promptResolve: null,
   confirmResolve: null,
+  agentTools: [],          // tool-call cards for the current/last agent run
+  agentRun: null,          // { history, step } while an agent loop is active
 };
 
 let editor = null;
@@ -478,6 +484,12 @@ function renderAssistantBody(raw) {
     out += renderText(raw.slice(last, m.index));
     const info = m[1].trim();
     const body = m[2];
+    const firstInfo = info.split(/\s+/)[0].toLowerCase();
+    if (firstInfo === 'tool' || firstInfo === 'tool_call' || firstInfo === 'toolcall') {
+      out += '<div class="tool-fence-chip">⚙ tool call</div>';
+      last = re.lastIndex;
+      continue;
+    }
     const isEdit = /\bpath\s*=/i.test(info) || /^(edit|edit_file|file|write|create|update|replace)\b/i.test(info);
     if (isEdit) {
       let p = (info.match(/\bpath\s*=\s*([^\s]+)/i) || [])[1] || info.replace(/^\w+\s*[:\-]?\s*/, '').split(/\s+/)[0] || 'file';
@@ -512,6 +524,7 @@ function renderChat() {
     } else if (msg.role === 'assistant') {
       const meta = [];
       if (msg.editsCount) meta.push(`${msg.editsCount} change${msg.editsCount === 1 ? '' : 's'} proposed`);
+      if (msg.agent) meta.push('agent');
       const reasoning = msg.reasoning
         ? `<details class="reasoning"><summary>Reasoning (${msg.reasoning.length.toLocaleString()} chars)</summary><div class="msg-thinking">${esc(msg.reasoning)}</div></details>`
         : '';
@@ -523,6 +536,7 @@ function renderChat() {
       html += `<div class="msg note"><div class="msg-body">${esc(msg.text)}</div></div>`;
     }
   }
+  html += renderMobileToolCards();
   if (S.busy) {
     html += `<div class="msg assistant streaming"><div class="msg-role">Assistant <span class="pulse"></span></div>`
       + `<div class="msg-status">${esc(S.streamStatus || 'Working…')}</div>`
@@ -532,6 +546,30 @@ function renderChat() {
   }
   log.innerHTML = html;
   if (nearBottom || S.busy) log.scrollTop = log.scrollHeight;
+}
+
+const MOBILE_TOOL_ICONS = {
+  list_dir: '📁', read_file: '📄', search: '🔍', write_file: '✍️', run_command: '⌨️',
+};
+
+function renderMobileToolCards() {
+  let html = '';
+  for (const t of S.agentTools) {
+    const icon = MOBILE_TOOL_ICONS[t.tool] || '⚙️';
+    const args = summarizeToolArgs(t.tool, t.args);
+    const state = t.status === 'running' ? 'running…' : t.status === 'error' ? 'failed' : 'done';
+    const cls = `tool-card ${t.status}${t.tool === 'write_file' ? ' write' : ''}${t.folded ? ' collapsed' : ''}`;
+    html += `<div class="${cls}">
+      <div class="tool-card-head">
+        <span>${icon}</span>
+        <span class="tool-name">${esc(t.tool)}</span>
+        <span class="tool-args">${esc(args)}</span>
+        <span class="tool-state">${state}</span>
+      </div>
+      ${t.output ? `<pre>${esc(t.output)}</pre>` : ''}
+    </div>`;
+  }
+  return html;
 }
 
 function updateComposer() {
@@ -551,6 +589,7 @@ function messageText(ev) {
 
 window.__nativeChatEvent = function handleNativeChatEvent(ev) {
   if (!ev || ev.requestId !== S.requestId) return;
+  if (S.agentRun) { handleAgentChatEvent(ev); return; }
   if (ev.type === 'thinking') {
     S.streamStatus = 'Thinking…';
     updateComposer();
@@ -590,7 +629,7 @@ window.__nativeChatEvent = function handleNativeChatEvent(ev) {
   }
 };
 
-function finishAssistant(reply, finishReason, reasoning) {
+function finishAssistant(reply, finishReason, reasoning, opts = {}) {
   const raw = String(reply || '');
   const reason = String(reasoning || '').trim();
   S.busy = false;
@@ -618,18 +657,18 @@ function finishAssistant(reply, finishReason, reasoning) {
     applied.push(ed.path);
   }
   if (raw) {
-    S.messages.push({ role: 'assistant', text: raw, reasoning: reason, editsCount: edits.length });
+    S.messages.push({ role: 'assistant', text: raw, reasoning: reason, editsCount: edits.length, agent: !!opts.agent });
   }
   if (edits.length) {
     S.messages.push({ role: 'note', text: `${edits.length} file change${edits.length === 1 ? '' : 's'} proposed: ${applied.join(', ')}. Open Changes to review and apply.` });
     toast(`${edits.length} change${edits.length === 1 ? '' : 's'} proposed — review in Changes`);
-  } else if (raw) {
+  } else if (raw && !opts.agent) {
     if (finishReason && finishReason !== 'stop') {
       S.messages.push({ role: 'note', text: `Reply ended early (${finishReason}). If it was cut off, tap Send again or ask DeepSeek to continue.` });
     } else {
       S.messages.push({ role: 'note', text: 'No file changes were found in this reply. If you asked for an edit, DeepSeek may not have used the edit block format.' });
     }
-  } else {
+  } else if (!raw) {
     S.messages.push({ role: 'error', code: 'EMPTY_REPLY', text: 'DeepSeek returned an empty reply. Try again.' });
   }
   renderChat();
@@ -718,6 +757,11 @@ function sendChat() {
     return;
   }
 
+  if ($('agent-toggle').checked) {
+    startAgentRun(text, provider);
+    return;
+  }
+
   const buf = activeBuffer();
   const includeActive = $('include-active').checked;
   const active = includeActive && buf ? { path: buf.path, content: buf.content } : null;
@@ -771,6 +815,267 @@ function stopChat() {
   try { if (bridgeAvailable()) N.cancelChat(); } catch { /* ignore */ }
 }
 
+/* ------------------------------ agent mode (tool loop) ------------------------------ */
+
+let mobileToolSeq = 0;
+
+/** Execute one agent tool call through the native bridge (synchronous). */
+function runMobileTool(call) {
+  switch (call.tool) {
+    case 'list_dir': return mobileListDir(call.args);
+    case 'read_file': return mobileReadFile(call.args);
+    case 'search': return mobileSearch(call.args);
+    case 'write_file': return mobileWriteFile(call.args);
+    case 'run_command':
+      return { ok: false, summary: 'unavailable', output: 'run_command is not available on Android — the app cannot run shell commands. Use read_file, search, list_dir and write_file instead.' };
+    default:
+      return { ok: false, summary: 'error', output: `Unknown tool: ${call.tool}. Available on mobile: list_dir, read_file, search, write_file.` };
+  }
+}
+
+function mobileListDir(args) {
+  const rel = normalizeRelPath(args?.path || '.') || '';
+  let nodes = S.tree;
+  if (rel) {
+    let found = null;
+    (function walk(list) {
+      for (const n of list || []) {
+        if (found) return;
+        if (n.type === 'dir' && n.path === rel) { found = n; return; }
+        if (Array.isArray(n.children)) walk(n.children);
+      }
+    })(S.tree);
+    if (!found) return { ok: false, summary: 'error', output: `No such directory: ${rel}` };
+    nodes = found.children || [];
+  }
+  const lines = nodes.slice(0, 300).map((n) => `${n.type === 'dir' ? '[dir] ' : '[file] '}${n.path}`);
+  return { ok: true, summary: `${lines.length} entries`, output: lines.join('\n') || '(empty directory)' };
+}
+
+function mobileReadFile(args) {
+  const rel = normalizeRelPath(args?.path);
+  if (!rel) return { ok: false, summary: 'error', output: `Invalid or missing path: ${args?.path}` };
+  let r;
+  try { r = callRaw('readFile', rel); } catch (e) { r = { ok: false, error: e.message }; }
+  if (!r || r.ok === false) return { ok: false, summary: 'error', output: `Cannot read ${rel}: ${(r && r.error) || 'unknown error'}` };
+  const content = String(r.content ?? '');
+  if (content.includes('\0')) return { ok: false, summary: 'error', output: `${rel} is a binary file` };
+  const lines = content.split('\n');
+  const start = Math.max(1, Number(args?.startLine) || 1);
+  const end = Math.min(lines.length, Number(args?.endLine) || lines.length);
+  const numbered = lines.slice(start - 1, end).map((l, i) => `${String(start + i).padStart(5, ' ')}| ${l}`).join('\n');
+  const out = `${rel} · lines ${start}-${end} of ${lines.length}\n${numbered}`;
+  const capped = out.length > 12000 ? out.slice(0, 12000) + '\n... (truncated)' : out;
+  return { ok: true, summary: `read ${rel} (${end - start + 1} lines)`, output: capped };
+}
+
+function mobileSearch(args) {
+  const q = String(args?.query ?? '');
+  if (!q.trim()) return { ok: false, summary: 'error', output: 'Missing search query' };
+  const scope = normalizeRelPath(args?.path) || null;
+  let re;
+  try {
+    const source = args?.regex ? q : q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    re = new RegExp(source, args?.caseSensitive ? 'g' : 'gi');
+  } catch (e) { return { ok: false, summary: 'error', output: `Invalid regular expression: ${e.message}` }; }
+  const paths = [];
+  (function walk(nodes) {
+    for (const n of nodes || []) {
+      if (n.type === 'file') paths.push(n.path);
+      else if (Array.isArray(n.children)) walk(n.children);
+    }
+  })(S.tree);
+  const lines = [];
+  let matches = 0;
+  let filesRead = 0;
+  for (const p of paths) {
+    if (matches >= 60) break;
+    if (scope && !p.startsWith(scope.replace(/\/$/, '') + '/')) continue;
+    if (filesRead >= 200) { lines.push('... (search stopped: too many files)'); break; }
+    let r;
+    try { r = callRaw('readFile', p); } catch { r = null; }
+    filesRead++;
+    if (!r || r.ok === false || typeof r.content !== 'string') continue;
+    if (r.content.includes('\0')) continue;
+    const textLines = r.content.split('\n');
+    for (let i = 0; i < textLines.length && matches < 60; i++) {
+      re.lastIndex = 0;
+      const m = re.exec(textLines[i]);
+      if (m && m[0]) {
+        matches++;
+        lines.push(`${p}:${i + 1}: ${textLines[i].trim().slice(0, 140)}`);
+      }
+    }
+  }
+  return {
+    ok: true,
+    summary: matches ? `${matches} match(es)` : `no matches for "${q.slice(0, 40)}"`,
+    output: lines.join('\n') || 'No matches found.',
+  };
+}
+
+function mobileWriteFile(args) {
+  const rel = normalizeRelPath(args?.path);
+  if (!rel) return { ok: false, summary: 'error', output: `Invalid or missing path: ${args?.path}` };
+  if (typeof args?.content !== 'string') return { ok: false, summary: 'error', output: `Missing content for ${rel}` };
+  let r;
+  try { r = callRaw('applyEdits', JSON.stringify([{ path: rel, content: args.content }])); } catch (e) { r = { ok: false, error: e.message }; }
+  if (!r || r.ok === false) return { ok: false, summary: 'error', output: `Write failed for ${rel}: ${(r && r.error) || 'unknown error'}` };
+  const created = r.applied && r.applied[0] ? r.applied[0].created : false;
+  return {
+    ok: true,
+    summary: `${created ? 'created' : 'updated'} ${rel}`,
+    output: `${created ? 'File created' : 'File overwritten'}: ${rel}\n${args.content.split('\n').length} lines written.${r.backupsDir ? ' Previous version backed up.' : ''}`,
+  };
+}
+
+/** Refresh tree + editor buffer after the agent wrote a file. */
+function afterMobileWrite(rel) {
+  if (!rel) return;
+  try { reloadTree(); } catch { /* ignore */ }
+  const buf = S.buffers.get(rel);
+  if (buf && !buf.dirty) {
+    let r;
+    try { r = callRaw('readFile', rel); } catch { r = null; }
+    if (r && r.ok && typeof r.content === 'string') {
+      buf.saved = r.content;
+      buf.content = r.content;
+      if (S.activePath === rel) {
+        buf.state = makeBufferState(buf);
+        editor.setState(buf.state);
+      }
+    }
+  }
+}
+
+function startAgentRun(text, provider) {
+  const buf = activeBuffer();
+  const includeActive = $('include-active').checked;
+  const active = includeActive && buf ? { path: buf.path, content: buf.content } : null;
+  const fileCtx = collectProjectFiles(text, buf?.path || null, includeActive);
+  const firstPrompt = buildIdePrompt({
+    userMessage: text,
+    projectName: 'My Mobile Project',
+    active,
+    tree: S.tree,
+    files: fileCtx.files,
+    omittedFiles: fileCtx.omitted,
+    includeContext: true,
+    agent: true,
+  });
+  S.agentRun = { history: [{ role: 'user', content: firstPrompt }], step: 0, provider };
+  S.agentTools = [];
+  S.busy = true;
+  S.streamText = '';
+  S.streamReasoning = '';
+  S.streamStatus = 'Agent: preparing the project context…';
+  S.streamTextHadOutput = false;
+  S.lastStreamRender = 0;
+  S.messages.push({ role: 'user', text });
+  const input = $('chat-input');
+  input.value = '';
+  autoResizeInput();
+  renderChat();
+  updateComposer();
+  saveState();
+  scrollChatToBottom();
+  agentNextStep();
+}
+
+function agentNextStep() {
+  const run = S.agentRun;
+  if (!run) return;
+  if (run.step >= AGENT_MAX_STEPS) {
+    endAgentRun({ note: `Agent stopped after ${AGENT_MAX_STEPS} steps without a final answer. Tap Send again to continue.` });
+    return;
+  }
+  run.step++;
+  S.requestId = ++requestSeq;
+  S.busy = true;
+  S.streamText = '';
+  S.streamStatus = `Agent: step ${run.step} of ${AGENT_MAX_STEPS}…`;
+  renderChat();
+  updateComposer();
+  try {
+    if (!bridgeAvailable()) throw new Error('Native bridge unavailable');
+    N.sendChat(S.requestId, JSON.stringify(run.history), JSON.stringify(chatConfigFor(run.provider)));
+  } catch (e) {
+    endAgentRun({ error: { code: 'BRIDGE', text: e.message || String(e) } });
+  }
+}
+
+function endAgentRun({ note = '', error = null } = {}) {
+  S.agentRun = null;
+  S.busy = false;
+  S.streamText = '';
+  S.streamReasoning = '';
+  S.streamStatus = '';
+  if (note) S.messages.push({ role: 'note', text: note });
+  if (error) S.messages.push({ role: 'error', code: error.code, text: error.text });
+  renderChat();
+  updateComposer();
+  saveState();
+}
+
+function handleAgentChatEvent(ev) {
+  const run = S.agentRun;
+  if (!run) return;
+  if (ev.type === 'thinking') {
+    S.streamStatus = 'Thinking…';
+    updateComposer();
+  } else if (ev.type === 'reasoning') {
+    S.streamReasoning = ev.text || '';
+    const now = Date.now();
+    if (now - S.lastStreamRender > 350) { S.lastStreamRender = now; renderChat(); }
+  } else if (ev.type === 'delta') {
+    S.streamText = ev.text || '';
+    if (S.streamText) S.streamTextHadOutput = true;
+    if (S.streamStatus !== 'Writing reply…') { S.streamStatus = 'Writing reply…'; updateComposer(); }
+    const now = Date.now();
+    if (now - S.lastStreamRender > 350) { S.lastStreamRender = now; renderChat(); }
+  } else if (ev.type === 'done') {
+    agentGotReply(ev.reply || '');
+  } else if (ev.type === 'error') {
+    if (ev.code === 'CANCELLED') endAgentRun({ note: 'Agent stopped.' });
+    else endAgentRun({ error: { code: ev.code || 'ERROR', text: messageText(ev) } });
+  }
+}
+
+function agentGotReply(reply) {
+  const run = S.agentRun;
+  if (!run) return;
+  const raw = String(reply || '');
+  const reasoning = S.streamReasoning || '';
+  run.history.push({ role: 'assistant', content: raw });
+  S.streamText = '';
+  S.streamReasoning = '';
+  const calls = parseToolCalls(raw);
+  if (!calls.length) {
+    // Final answer — display it like a normal reply (edit blocks still go to Changes).
+    S.agentRun = null;
+    finishAssistant(raw, 'stop', reasoning, { agent: true });
+    return;
+  }
+  S.busy = true;
+  const results = [];
+  for (const call of calls.slice(0, AGENT_MAX_TOOLS_PER_STEP)) {
+    const card = { id: `mt${++mobileToolSeq}`, tool: call.tool, args: call.args, status: 'running', output: '', folded: false };
+    S.agentTools.push(card);
+    renderChat();
+    let result;
+    try { result = runMobileTool(call); } catch (e) { result = { ok: false, summary: 'error', output: e.message || String(e) }; }
+    card.status = result.ok ? 'done' : 'error';
+    card.output = String(result.output || result.summary || '');
+    card.folded = true;
+    results.push({ tool: call.tool, args: call.args, result });
+    if (call.tool === 'write_file' && result.ok) afterMobileWrite(normalizeRelPath(call.args?.path));
+    renderChat();
+  }
+  run.history.push({ role: 'user', content: formatToolResults(results) });
+  S.streamStatus = 'Agent: continuing…';
+  agentNextStep();
+}
+
 function newChat() {
   if (S.busy) { toast('Wait for DeepSeek to finish, or tap Stop first.', true); return; }
   if (!S.messages.length) { setTab('chat'); return; }
@@ -781,6 +1086,8 @@ function newChat() {
   }).then((ok) => {
     if (!ok) return;
     S.messages = [];
+    S.agentTools = [];
+    S.agentRun = null;
     saveState();
     renderChat();
     setTab('chat');
@@ -1258,6 +1565,14 @@ function bindEvents() {
 
   // Chat
   $('send-btn').addEventListener('click', () => { if (S.busy) stopChat(); else sendChat(); });
+  const agentBox = $('agent-toggle');
+  const syncAgent = () => agentBox.closest('.check')?.classList.toggle('on', agentBox.checked);
+  agentBox.checked = localStorage.getItem('agentMode') === '1';
+  syncAgent();
+  agentBox.addEventListener('change', () => {
+    localStorage.setItem('agentMode', agentBox.checked ? '1' : '0');
+    syncAgent();
+  });
   const input = $('chat-input');
   input.addEventListener('input', autoResizeInput);
   input.addEventListener('keydown', (e) => {

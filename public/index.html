@@ -103,7 +103,10 @@
       <div class="pending" id="pending" hidden></div>
 
       <div class="composer">
-        <label class="ctx-toggle"><input type="checkbox" id="include-active" checked /> Include the open file in the message context</label>
+        <div class="composer-toggles">
+          <label class="ctx-toggle" title="Send the file open in the editor along with your message"><input type="checkbox" id="include-active" checked /> Open file</label>
+          <label class="ctx-toggle agent" title="Let the AI use tools: read files, search, write changes and run commands (you approve commands)"><input type="checkbox" id="agent-toggle" /> ⚡ Agent mode</label>
+        </div>
         <textarea id="chat-input" rows="1" placeholder="Ask the AI to build or change something… (Enter to send, Shift+Enter for a new line)" aria-label="Chat message"></textarea>
         <div class="composer-actions">
           <span class="composer-hint" id="composer-hint">Idle</span>
@@ -158,6 +161,20 @@
         <button id="welcome-open" class="btn primary">Open project</button>
       </div>
       <div class="modal-error" id="welcome-error"></div>
+    </div>
+  </div>
+
+  <!-- ======================= agent command approval ======================= -->
+  <div class="modal-backdrop" id="tool-confirm" hidden>
+    <div class="modal tool-confirm-modal">
+      <div class="modal-logo">⚡</div>
+      <h1>Run this command?</h1>
+      <p class="tool-confirm-note">The agent wants to run this command in your project folder:</p>
+      <pre class="tool-confirm-cmd" id="tool-confirm-cmd"></pre>
+      <div class="modal-actions tool-confirm-actions">
+        <button class="btn" id="tool-confirm-deny">Deny <kbd>Esc</kbd></button>
+        <button class="btn primary" id="tool-confirm-approve">Run <kbd>Enter</kbd></button>
+      </div>
     </div>
   </div>
 
