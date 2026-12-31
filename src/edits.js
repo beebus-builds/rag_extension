@@ -351,15 +351,21 @@ function buildContextLines({
   return { parts, ctx };
 }
 
-function instructionLinesFor(agent) {
+function instructionLinesFor(agent, { persona = '', memory = '' } = {}) {
   // Agent mode keeps the short header, then the agent instructions (which
   // include the edit-block format for reviewable changes).
-  return agent ? [...INSTRUCTION_LINES.slice(0, 2), ...AGENT_INSTRUCTION_LINES] : INSTRUCTION_LINES;
+  const base = agent ? [...INSTRUCTION_LINES.slice(0, 2), ...AGENT_INSTRUCTION_LINES] : INSTRUCTION_LINES;
+  const extra = [];
+  const p = String(persona || '').trim();
+  const m = String(memory || '').trim();
+  if (p) extra.push('', '[Your persona — follow this in every reply]', p);
+  if (m) extra.push('', '[Agent memory — durable facts saved from earlier conversations]', m);
+  return extra.length ? [...base, ...extra] : base;
 }
 
 function buildPromptString(args) {
   const maxChars = Number.isFinite(args.maxChars) && args.maxChars > 0 ? args.maxChars : PROMPT_TOTAL_CHARS;
-  const lines = instructionLinesFor(args.agent);
+  const lines = instructionLinesFor(args.agent, args);
   let budget = maxChars;
   for (let attempt = 0; attempt < 4; attempt++) {
     const { parts } = buildContextLines({ ...args, maxChars: budget });
@@ -399,9 +405,11 @@ const INSTRUCTION_LINES = [
 export function buildIdePrompt({
   userMessage, projectName, active, tree, files, includeContext = true,
   omittedFiles = [], maxChars = PROMPT_TOTAL_CHARS, agent = false,
+  persona = '', memory = '',
 }) {
   return buildPromptString({
-    userMessage, projectName, active, tree, files, includeContext, omittedFiles, maxChars, agent,
+    userMessage, projectName, active, tree, files, includeContext, omittedFiles, maxChars,
+    agent, persona, memory,
   });
 }
 
@@ -414,10 +422,11 @@ export function buildIdePrompt({
 export function buildIdeMessages({
   userMessage, projectName, active, tree, files, includeContext = true,
   omittedFiles = [], maxChars = PROMPT_TOTAL_CHARS, agent = false,
+  persona = '', memory = '',
 }) {
   let system = '';
   let budget = maxChars;
-  const lines = instructionLinesFor(agent);
+  const lines = instructionLinesFor(agent, { persona, memory });
   for (let attempt = 0; attempt < 4; attempt++) {
     const { ctx } = buildContextLines({
       userMessage: '', projectName, active, tree, files, includeContext, omittedFiles, maxChars: budget,

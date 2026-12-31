@@ -22,11 +22,12 @@ function clip(text, max = TOOL_RESULT_MAX_CHARS) {
 
 /** list_dir {"path": "."} */
 export async function toolListDir(args) {
-  const rel = normalizeRelPath(args?.path || '.') || '';
-  if (rel && normalizeRelPath(args.path) == null) {
-    return { ok: false, summary: 'error', output: `Invalid path: ${args.path}` };
+  const rawPath = args?.path ?? '.';
+  const rel = normalizeRelPath(rawPath);
+  if (String(rawPath).trim() !== '.' && !rel) {
+    return { ok: false, summary: 'error', output: `Invalid path: ${rawPath}` };
   }
-  const target = rel ? rel : '.';
+  const target = rel || '.';
   const abs = target === '.' ? project.getRoot() : project.resolveSafe(target).abs;
   const fs = await import('node:fs/promises');
   const path = await import('node:path');
@@ -173,6 +174,34 @@ export function runShellCommand(command, { signal, timeoutMs = 120000 } = {}) {
 }
 
 /**
+ * Heuristic for the "auto-approve safe commands" permission mode: read-only
+ * inspection, tests and builds. Anything that installs packages, downloads,
+ * deletes, moves outside the project or can alter the system still asks.
+ */
+const SAFE_COMMAND_RE = new RegExp([
+  '^npm (?:test|ci|run\\s+[\\w:.-]+|start)$',
+  '^node(?:\\.exe)?\\s+(?:--\\S+\\s+)*\\S+$',
+  '^git (?:status|log|diff|branch|show|rev-parse|blame|ls-files|shortlog)(?:\\s|$)',
+  '^tsc\\s+--noEmit(?:\\s|$)',
+  '^(?:npx\\s+)?(?:jest|vitest|mocha|pytest|rspec)(?:\\s|$)',
+  '^go\\s+(?:test|vet|build)(?:\\s|$)',
+  '^cargo\\s+(?:test|check|build|fmt)(?:\\s|$)',
+  '^(?:python[\\d.]*|py)\\s+-m\\s+(?:pytest|json\\.tool|http\\.server)(?:\\s|$)',
+  '^(?:gradlew?|mvn)\\s+(?:test|check|build|verify)(?:\\s|$)',
+  '^(?:echo|dir|ls|cat|type|pwd|where|which|tree|findstr|grep)(?:\\s|$)',
+].join('|'), 'i');
+
+export function isSafeCommand(command) {
+  const cmd = String(command ?? '').trim().replace(/\s+/g, ' ');
+  if (!cmd) return false;
+  // Never auto-approve chains, redirects or anything with shell metacharacters
+  // beyond pipes inside a single safe segment.
+  if (/[;&|`$<>]/.test(cmd)) return false;
+  if (/^(?:rm|del|rmdir|mkdir|move|ren|copy|xcopy|format|diskpart|reg|net|schtasks|curl|wget|invoke-webrequest|pip|npm\s+(?:install|i|add|uninstall|update|publish)|yarn|pnpm|chmod|chown|sudo|runas|cmd|powershell|pwsh|bash|sh)\b/i.test(cmd)) return false;
+  return SAFE_COMMAND_RE.test(cmd);
+}
+
+/**
  * Execute a non-command tool call.
  * @returns {Promise<{ok: boolean, summary: string, output: string}>}
  */
@@ -182,9 +211,16 @@ export async function runProjectTool(call) {
     case 'read_file': return toolReadFile(call.args);
     case 'search': return toolSearch(call.args);
     case 'write_file': return toolWriteFile(call.args);
+    case 'remember': {
+      const text = String(call.args?.text ?? '').trim();
+      if (!text) return { ok: false, summary: 'error', output: 'Nothing to remember: empty text' };
+      const { appendMemory } = await import('./appSettings.js');
+      const memory = appendMemory(text);
+      return { ok: true, summary: 'saved to memory', output: `Remembered: ${text}\nMemory now holds ${memory.length} characters.` };
+    }
     case 'run_command':
       return { ok: false, summary: 'error', output: 'run_command must be executed through the command runner (user approval required).' };
     default:
-      return { ok: false, summary: 'error', output: `Unknown tool: ${call.tool}. Available: list_dir, read_file, search, write_file, run_command.` };
+      return { ok: false, summary: 'error', output: `Unknown tool: ${call.tool}. Available: list_dir, read_file, search, write_file, run_command, remember.` };
   }
 }

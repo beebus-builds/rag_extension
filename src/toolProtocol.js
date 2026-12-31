@@ -13,7 +13,7 @@
  * and the mobile bundle can import it.
  */
 
-export const TOOL_NAMES = ['list_dir', 'read_file', 'search', 'write_file', 'run_command'];
+export const TOOL_NAMES = ['list_dir', 'read_file', 'search', 'write_file', 'run_command', 'remember'];
 
 /** Tools that are safe to run without asking the user first (desktop). */
 export const TOOL_NEEDS_CONFIRM = new Set(['run_command']);
@@ -48,7 +48,8 @@ export const AGENT_INSTRUCTION_LINES = [
   '- read_file {"path": "src/app.js", "startLine": 1, "endLine": 120} — read a text file, optionally only a line range. Use this instead of guessing file contents.',
   '- search {"query": "text", "path": "optional/subfolder", "regex": false, "caseSensitive": false} — search file contents; returns path:line matches.',
   '- write_file {"path": "src/app.js", "content": "...COMPLETE new file content..."} — create or overwrite a file. The IDE writes it immediately and keeps a backup. The content must be the COMPLETE final file, never a diff or a snippet.',
-  '- run_command {"command": "npm test"} — run a shell command in the project folder (builds, tests, installs). The user must approve it before it runs, so only use it when it truly helps.',
+  '- run_command {"command": "npm test"} — run a shell command in the project folder (builds, tests, installs). Depending on the user\'s permission setting it runs automatically or the user approves it first, so only use it when it truly helps.',
+  '- remember {"text": "..."} — save a durable fact about the user or this project (preferences, decisions, gotchas, names). Your memory is shown to you at the start of every conversation, so store only things worth remembering long-term.',
   '',
   'Agent rules:',
   '1. Use tools to gather what you need BEFORE answering or writing code; never invent file contents.',
@@ -57,6 +58,7 @@ export const AGENT_INSTRUCTION_LINES = [
   '4. Your final message must contain NO tool blocks — answer in plain markdown. For changes you want the user to review as a diff instead of writing directly, put the relative path on its own line in bold backticks (e.g. **`src/app.js`**) followed by a fenced block whose info string is exactly `edit path=src/app.js` containing the COMPLETE final file content.',
   '5. Do not repeat the same tool call with identical arguments. Do not run destructive commands (deleting many files, force-push, etc.) without the user asking for it.',
   '6. Keep text outside tool blocks short and useful.',
+  '7. Use remember only for durable facts (not one-off task details), one call per fact, and never store secrets like API keys or passwords.',
 ];
 
 const FENCE_RE = /^[ \t]*```([^\n`]*)\n([\s\S]*?)\n?[ \t]*```[ \t]*$/gm;
@@ -133,6 +135,7 @@ export function summarizeToolArgs(tool, args) {
       return `${a.path || '?'} · ${lines} line${lines === 1 ? '' : 's'}`;
     }
     case 'run_command': return String(a.command ?? '').slice(0, 200);
+    case 'remember': return String(a.text ?? '').slice(0, 120);
     default: return JSON.stringify(a).slice(0, 120);
   }
 }

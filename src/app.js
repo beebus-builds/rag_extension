@@ -12,7 +12,8 @@ import {
 import {
   parseToolCalls, formatToolResults, AGENT_MAX_STEPS, AGENT_MAX_TOOLS_PER_STEP,
 } from './toolProtocol.js';
-import { runProjectTool, runShellCommand } from './tools.js';
+import { runProjectTool, runShellCommand, isSafeCommand } from './tools.js';
+import * as appSettings from './appSettings.js';
 import { mockReplyFor } from './mock.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -84,11 +85,20 @@ export function createApp() {
       send({ type: 'tool', id, tool: call.tool, args: call.args, status: 'running' });
       let result;
       if (call.tool === 'run_command') {
-        const approved = await requestCommandApproval(id, String(call.args?.command ?? ''), send, ac);
+        const mode = appSettings.getSettings().permissionMode;
+        const command = String(call.args?.command ?? '');
+        let approved;
+        if (mode === 'auto') {
+          approved = true;
+        } else if (mode === 'safe' && isSafeCommand(command)) {
+          approved = true;
+        } else {
+          approved = await requestCommandApproval(id, command, send, ac);
+        }
         if (!approved) {
           result = { ok: false, summary: 'denied', output: 'The user did not approve this command. Do not run it again unless the user asks.' };
         } else {
-          result = await runShellCommand(call.args?.command, { signal: ac.signal });
+          result = await runShellCommand(command, { signal: ac.signal });
         }
       } else {
         try {
@@ -174,10 +184,12 @@ export function createApp() {
   async function runAgent({ send, sel, text, root, active, fileContents, ac, extraction }) {
     const projectName = path.basename(root);
     const tree = project.getTree();
+    const as = appSettings.getSettings();
     if (sel.mode === 'web') {
       let prompt = buildIdePrompt({
         userMessage: text, projectName, active, tree,
         files: fileContents.files, omittedFiles: fileContents.omitted || [], agent: true,
+        persona: as.persona, memory: as.memory,
       });
       let lastDelta = 0;
       for (let step = 1; step <= AGENT_MAX_STEPS; step++) {
@@ -212,6 +224,7 @@ export function createApp() {
       const [sysMsg] = buildIdeMessages({
         userMessage: text, projectName, active, tree,
         files: fileContents.files, omittedFiles: fileContents.omitted || [], agent: true,
+        persona: as.persona, memory: as.memory,
       });
       const msgs = [sysMsg, { role: 'user', content: text }];
       const modelLabel = sel.model ? ` · ${sel.model}` : '';
@@ -260,7 +273,18 @@ export function createApp() {
       mockPage: CHAT_URL.includes('/mock/'),
       desktop: process.env.DEEPSEEK_IDE_DESKTOP === '1',
       ai: providers.publicState(),
+      appSettings: appSettings.getSettings(),
     });
+  }));
+
+  /* ----------------------------- agent app settings ----------------------------- */
+
+  app.get('/api/app-settings', ah(async (req, res) => {
+    res.json(appSettings.getSettings());
+  }));
+
+  app.put('/api/app-settings', ah(async (req, res) => {
+    res.json(appSettings.updateSettings(req.body || {}));
   }));
 
   app.post('/api/project', ah(async (req, res) => {
@@ -439,6 +463,7 @@ export function createApp() {
     res.on('close', () => { if (!finished) ac.abort(); });
 
     try {
+      const as = appSettings.getSettings();
       let active = null;
       const rel = activeFile ? normalizeRelPath(activeFile) : null;
       if (rel) {
@@ -481,6 +506,8 @@ export function createApp() {
           tree: project.getTree(),
           files: fileContents.files,
           omittedFiles: fileContents.omitted || [],
+          persona: as.persona,
+          memory: as.memory,
         });
         send({
           type: 'status',
@@ -507,6 +534,8 @@ export function createApp() {
           tree: project.getTree(),
           files: fileContents.files,
           omittedFiles: fileContents.omitted || [],
+          persona: as.persona,
+          memory: as.memory,
         });
         const msgs = [sysMsg, ...apiHistory, userMsg];
         const modelLabel = sel.model ? ` · ${sel.model}` : '';
